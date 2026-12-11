@@ -15,6 +15,8 @@ playwright_image := "mcr.microsoft.com/playwright/python:v1.52.0-noble@sha256:a1
 platform := "linux/arm64"
 # compose.yml is checked by this Docker Compose, pinned by tag and digest (multi-platform index)
 compose_image := "docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c"
+# The linter of the GitHub Actions workflows, pinned by tag and digest; its image ships ShellCheck too
+actionlint_image := "rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667"
 in_browser := "docker run --rm --platform " + platform + " -v \"" + justfile_directory() + "\":/src -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/tmp/deps " + playwright_image + " sh -c"
 # The app's packages and the harness's, then the harness: what every goldens recipe starts with
 harness := "pip install -q --no-deps --target /tmp/deps -r requirements.txt -r tests/ui/requirements.txt && python tests/ui/screenshots.py"
@@ -77,8 +79,13 @@ goldens-check:
 goldens-stability:
     {{in_browser}} "{{harness}} --out /tmp/first && python tests/ui/screenshots.py --out /tmp/second && python tests/ui/compare.py /tmp/first /tmp/second"
 
-# The merge gate, and the only CI (D33): lint, check the guide, its screenshots and compose.yml, test the app and the front, check the goldens
-ci: lint guide-check guide-images-check compose-check test test-js goldens-check
+# Lint the GitHub Actions workflows (actionlint) and their scripts (ShellCheck)
+lint-workflows:
+    docker run --rm -v "{{justfile_directory()}}":/repo:ro -w /repo {{actionlint_image}}
+    docker run --rm -v "{{justfile_directory()}}":/repo:ro -w /repo --entrypoint sh {{actionlint_image}} -c "shellcheck .github/scripts/*.sh"
+
+# The merge gate, the same on a workstation and on GitHub Actions (D39): lint, the workflows, check the guide, its screenshots and compose.yml, test the app and the front, check the goldens
+ci: lint lint-workflows guide-check guide-images-check compose-check test test-js goldens-check
 
 # Build the image
 build:
