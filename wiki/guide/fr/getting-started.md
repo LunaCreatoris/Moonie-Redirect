@@ -150,8 +150,11 @@ just store-key-rotate
 
 La recette tire une nouvelle clé dans `secrets/store_key.new`, arrête l'instance, chiffre de nouveau le jeton
 Cloudflare et le secret du webhook avec elle, en une seule transaction, la met à la place de `secrets/store_key`, garde
-l'ancienne dans `secrets/store_key.old`, puis relance l'instance. Si elle est interrompue, relancez-la : elle reprend
-avec la même nouvelle clé. Sauvegardez la nouvelle clé, puis supprimez `store_key.old`.
+l'ancienne dans `secrets/store_key.old`, puis relance l'instance. Si `store_key.old` existe déjà, d'un changement
+précédent, l'ancienne clé va dans `store_key.old.1`, puis `.2`, et ainsi de suite : aucune clé n'est jamais écrasée. Si
+elle est interrompue, relancez-la : elle reprend avec la même nouvelle clé. Sauvegardez la nouvelle clé. Gardez chaque
+fichier `store_key.old` à part tant que vous gardez des sauvegardes faites avant ce changement, qui en ont besoin. La
+recette utilise l'image que lance Docker Compose.
 
 ## Lancer {#start}
 

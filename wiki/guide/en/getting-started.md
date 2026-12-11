@@ -146,8 +146,10 @@ just store-key-rotate
 
 The recipe draws a new key into `secrets/store_key.new`, stops the instance, encrypts the Cloudflare token and the
 webhook's secret again with it, in one transaction, puts it in place of `secrets/store_key`, keeps the old one in
-`secrets/store_key.old`, then starts the instance again. If it is cut short, run it again: it goes on with the same new
-key. Back the new key up, then delete `store_key.old`.
+`secrets/store_key.old`, then starts the instance again. If `store_key.old` is already there, from an earlier change,
+the old key goes to `store_key.old.1`, then `.2`, and so on: no key is ever overwritten. If it is cut short, run it
+again: it goes on with the same new key. Back the new key up. Keep each `store_key.old` file apart for as long as you
+keep backups taken before that change, as they need it. The recipe runs the image Docker Compose runs.
 
 ## Start {#start}
 

@@ -625,3 +625,19 @@ the plugins they mention, are the earlier app this one replaces (see the README'
 - **Undo**: put `:-` back in `compose.proxy.yml` and drop the third line of `just compose-check`, drop `forwarded_ip`,
   `is_trusted_proxy` (back to `ipaddress.ip_address` in `client_address`), the two warnings, and their tests.
 
+## D42 · The store key recipes run compose's image, and a rotation never overwrites an older key
+
+- **What**: `just store-key-migrate` and the `docker run` steps of `just store-key-rotate` take their image from
+  `docker compose config --images moonie`, the image compose runs (`MOONIE_REDIRECT_IMAGE` from the shell or `.env`,
+  else `compose.yml`'s default), and stop with a clear error when it resolves none; they keep `--network none` and
+  `--mount`, which `docker compose run` cannot give. The justfile's `app_image` (`moonie-redirect:local` by default) is
+  gone. `store-key-swap` links the key before it to the first free name of `store_key.old`, `store_key.old.1`, ...
+  (or finds it already there, the same bytes), then `os.replace`s `store_key.new` over `store_key`: `store_key` is
+  never missing, a run after a cut finishes, and when only `store_key.new` is left it is put in place.
+- **Why**: the recipes ran `moonie-redirect:local`, which a pull-based install does not have and an upgrader from 9.x
+  has in its old version, and with the variable exported empty they ran an unpinned `python` image as root with the
+  secrets folder mounted. Resolving through compose runs the same image as the stack, with no second default to keep
+  in step. A second rotation replaced `store_key.old`, dropping the key that backups older than the first rotation
+  need; and a cut between the two renames left no `store_key`, so a re-run stopped at its first step.
+- **Undo**: put back `app_image := env("MOONIE_REDIRECT_IMAGE", image)` and `{{app_image}}` in the recipes, and the two
+  `os.replace` of `swap_store_key` with its boolean result; drop their tests in `tests/test_secretbox.py`.

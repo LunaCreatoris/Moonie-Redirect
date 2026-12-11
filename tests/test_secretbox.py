@@ -469,3 +469,112 @@ def test_the_rotate_recipe_draws_reseals_then_swaps_with_the_app_stopped():
     assert [next(step for step in order if step in line) for line in body] == order
     assert body[2].startswith("docker compose run --rm --no-deps")
     assert body[2].endswith("python app.py store-key-rotate /run/new_store_key")
+
+
+# --- A second rotation, and a swap cut short (D42) ---
+
+THIRD = bytes(range(2, 34))
+
+
+def keys_folder(tmp_path, current: bytes, new: bytes):
+    keys = tmp_path / "keys"
+    keys.mkdir(exist_ok=True)
+    (keys / "store_key").write_text(current.hex() + "\n")
+    (keys / "store_key.new").write_text(new.hex() + "\n")
+    return keys
+
+
+def test_a_second_rotation_keeps_every_older_key(tmp_path):
+    keys = keys_folder(tmp_path, KEY, OTHER)
+    assert app.swap_store_key(keys) == (True, keys / "store_key.old")
+    (keys / "store_key.new").write_text(THIRD.hex() + "\n")
+    # store_key.old still holds the first key, which backups taken before the first rotation need
+    assert app.swap_store_key(keys) == (True, keys / "store_key.old.1")
+    assert (keys / "store_key").read_text().strip() == THIRD.hex()
+    assert (keys / "store_key.old").read_text().strip() == KEY.hex()
+    assert (keys / "store_key.old.1").read_text().strip() == OTHER.hex()
+
+
+def test_a_swap_cut_short_keeps_a_store_key_and_finishes_when_run_again(tmp_path, monkeypatch):
+    keys = keys_folder(tmp_path, KEY, OTHER)
+    real = os.replace
+
+    def cut(*args):
+        raise OSError("cut")
+
+    monkeypatch.setattr(app.os, "replace", cut)
+    with pytest.raises(OSError):
+        app.swap_store_key(keys)
+    # Never a moment without store_key: the app and the recipe still find the key the rows are sealed with
+    assert (keys / "store_key").read_text().strip() == KEY.hex()
+    monkeypatch.setattr(app.os, "replace", real)
+    assert app.swap_store_key(keys) == (True, keys / "store_key.old")
+    assert (keys / "store_key").read_text().strip() == OTHER.hex()
+    assert (keys / "store_key.old").read_text().strip() == KEY.hex()
+    assert sorted(p.name for p in keys.iterdir()) == ["store_key", "store_key.old"]
+
+
+def test_a_swap_finishes_when_only_the_new_key_is_left(tmp_path):
+    keys = keys_folder(tmp_path, KEY, OTHER)
+    os.replace(keys / "store_key", keys / "store_key.old")
+    assert app.swap_store_key(keys) == (True, None)
+    assert (keys / "store_key").read_text().strip() == OTHER.hex()
+    assert (keys / "store_key.old").read_text().strip() == KEY.hex()
+
+
+def test_the_swap_command_names_the_key_kept(tmp_path, capsys):
+    keys = keys_folder(tmp_path, KEY, OTHER)
+    (keys / "store_key.old").write_text(THIRD.hex() + "\n")
+    assert app.main(["app.py", "store-key-swap", str(keys)]) == 0
+    out = capsys.readouterr().out
+    assert "store_key.old.1" in out and "older backups" in out
+
+
+# --- The store key recipes run the image compose resolves (D42) ---
+
+JUSTFILE = (ROOT / "justfile").read_text(encoding="utf-8")
+
+
+def just_string(name: str) -> str:
+    """A raw string variable of the justfile, as `name := '...'`."""
+    return re.search(rf"^{name} := '(.*)'$", JUSTFILE, re.MULTILINE).group(1)
+
+
+def test_the_store_key_recipes_never_name_an_image_of_their_own():
+    lines = headed_recipe("store-key-migrate")[1:] + headed_recipe("store-key-rotate")[1:]
+    for line in lines:
+        assert "moonie-redirect:local" not in line and "app_image" not in line
+        if line.startswith("docker run"):
+            raise AssertionError(f"a docker run without the image compose resolves: {line}")
+    runs = [line for line in lines if "docker run" in line]
+    assert len(runs) == 3
+    for line in runs:
+        assert line.startswith("{{with_compose_image}} docker run --rm --user 0 --network none")
+        assert ' "$image" python app.py store-key-' in line
+    assert not re.search(r"^app_image :=", JUSTFILE, re.MULTILINE)
+
+
+def resolve(tmp_path, printed: str, status: int = 0) -> subprocess.CompletedProcess:
+    """`with_compose_image` run by sh, with a fake docker that prints `printed` for `docker compose config`."""
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    (fake / "docker").write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/args"\nprintf "%s" "{printed}"\nexit {status}\n')
+    (fake / "docker").chmod(0o755)
+    env = {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "MOONIE_REDIRECT_IMAGE": ""}
+    script = just_string("with_compose_image") + ' printf "%s" "$image"'
+    return subprocess.run(["sh", "-cu", script], capture_output=True, text=True, env=env, cwd=tmp_path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the recipes' shell is sh; the fake docker is a sh script")
+def test_the_recipes_run_the_image_compose_resolves(tmp_path):
+    done = resolve(tmp_path, "ghcr.io/example/moonie-redirect:10.0.0\n")
+    assert done.returncode == 0 and done.stdout == "ghcr.io/example/moonie-redirect:10.0.0"
+    assert (tmp_path / "args").read_text().split() == ["compose", "config", "--images", "moonie"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the recipes' shell is sh; the fake docker is a sh script")
+@pytest.mark.parametrize(("printed", "status"), [("", 0), ("", 1), ("  ", 0)])
+def test_the_recipes_stop_when_compose_resolves_no_image(tmp_path, printed, status):
+    done = resolve(tmp_path, printed, status)
+    assert done.returncode != 0 and done.stdout == ""
+    assert "no image" in done.stderr

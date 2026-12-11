@@ -3745,17 +3745,31 @@ def draw_new_store_key(folder: Path) -> bool:
     return write_key_file(folder / "store_key.new", secrets.token_hex(32), like=current)
 
 
-def swap_store_key(folder: Path) -> bool:
-    """`store-key-swap`: once the rows are resealed, `store_key.new` becomes `store_key` and the key before it
-    `store_key.old`. False when there is no new key to put in place."""
+def swap_store_key(folder: Path) -> "tuple[bool, Path | None]":
+    """`store-key-swap` (D42): once the rows are resealed, `store_key.new` becomes `store_key`, and the key before it is
+    kept under the first free name of `store_key.old`, `store_key.old.1`, ...: an older key, which backups taken before
+    an earlier rotation need, is never overwritten. The key before it is linked there first and `store_key.new` then
+    replaces `store_key` in one step, so `store_key` is never missing; a run again after a cut finds the key already
+    kept and finishes. (False, None) when there is no new key to put in place, else (True, where the key before it is
+    kept, None when there was none)."""
     new, current = folder / "store_key.new", folder / "store_key"
     if not new.exists():
-        return False
+        return False, None
     read_key_text(new, str(new))
+    kept = None
     if current.exists():
-        os.replace(current, folder / "store_key.old")
+        held = current.read_bytes()
+        for n in range(10_000):
+            kept = folder / ("store_key.old" if n == 0 else f"store_key.old.{n}")
+            if not kept.exists():
+                os.link(current, kept)
+                break
+            if kept.read_bytes() == held:
+                break
+        else:
+            raise SystemExit(f"too many store_key.old files in {folder}: move the ones no backup needs away")
     os.replace(new, current)
-    return True
+    return True, kept
 
 
 def hash_password(password: str) -> str:
@@ -5727,10 +5741,17 @@ def store_key_command(command: str, args: list[str]) -> int:
             f"resealed {counts['resealed']}, already under the new key {counts['already']},"
             f" unreadable and left as they were {counts['unreadable']}"
         )
-    elif swap_store_key(path):
-        print(f"the new key is {path / 'store_key'}; the one before it is {path / 'store_key.old'}")
     else:
-        print(f"no {path / 'store_key.new'}: nothing to swap")
+        swapped, kept = swap_store_key(path)
+        if not swapped:
+            print(f"no {path / 'store_key.new'}: nothing to swap")
+        elif kept is None:
+            print(f"the new key is {path / 'store_key'}")
+        else:
+            print(
+                f"the new key is {path / 'store_key'}; the one before it is kept as {kept}. Back the new key up, and"
+                " keep each store_key.old* apart for as long as the older backups sealed with it are kept"
+            )
     return 0
 
 

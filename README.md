@@ -306,8 +306,12 @@ holds the secrets with their key. A key file named but unreadable or malformed s
   (`just store-key-migrate` once the new key file is moved away), or delete `store.key` and enter the secrets again.
 - **A new key**: `just store-key-rotate` draws `secrets/store_key.new`, stops the stack, seals every stored secret
   again under the new key in one transaction, puts the new key in `secrets/store_key` (the one before it kept as
-  `secrets/store_key.old`) and starts the stack again. Cut short, it is run again: the new key is drawn once, and the
-  rows already sealed with it are left. Delete `store_key.old` once the new key is backed up.
+  `secrets/store_key.old`, or `store_key.old.1`, `.2`… when an older one is already there: none is ever overwritten)
+  and starts the stack again. `secrets/store_key` is never missing on the way. Cut short, it is run again: the new
+  key is drawn once, the rows already sealed with it are left, and a swap cut short finishes (D42). Keep each
+  `store_key.old*` apart for as long as the backups taken before that rotation are kept.
+- The store key recipes run the image compose runs, as `docker compose config` resolves it from
+  `MOONIE_REDIRECT_IMAGE` and `compose.yml`, and stop when it resolves none (D42).
 
 - Back the key file up apart from the database (a password manager): the database alone gives no readable secret.
   The password hash and the keys' digests need no key.
@@ -381,7 +385,7 @@ function signedByRedirect(secret, headers, body) {
 | ---------------------------------- | -------------------------------------------------------------------------- |
 | `MOONIE_REDIRECT_PUBLIC_BASE_URL`  | the address links and QR codes are written with, such as `https://go.example.test`; required, the app refuses to start without it (never the request's host) |
 | `MOONIE_REDIRECT_STORE_KEY_FILE`   | required: the store key (above), 64 hexadecimal characters; with none, only an older install's `store.key` beside the database is read, with a warning |
-| `MOONIE_REDIRECT_TRUSTED_PROXIES`  | optional: the reverse proxies whose `X-Forwarded-For` gives the client's address to the login brake, addresses or networks by commas; none by default |
+| `MOONIE_REDIRECT_TRUSTED_PROXIES`  | required by `compose.proxy.yml`: the reverse proxy whose `X-Forwarded-For` gives the client's address to the login brake, by its own fixed address (several by commas); none in LAN mode |
 | `MOONIE_REDIRECT_PASSWORD_FILE`    | fallback: a file holding the admin password, while none is set in Settings; with neither, nobody can sign in |
 | `MOONIE_REDIRECT_API_TOKEN_FILE`   | fallback: a file holding an API token with every scope, 32 characters or more; optional once keys are made in Settings |
 | `MOONIE_REDIRECT_SECRET_KEY_FILE`  | optional: the key that signs the session cookie; otherwise 32 random bytes drawn once into `session.key` beside the database (mode 0600), mixed with the file's password |
@@ -523,8 +527,11 @@ warning: move the key with `just store-key-migrate` and put the lines back (abov
 
 **Upgrading to 10.0.** The store key file is required: a new install does not start without it, and an install whose
 key is still in the volume moves it with `just store-key-migrate`. Behind a reverse proxy, set
-`MOONIE_REDIRECT_TRUSTED_PROXIES` before upgrading, or every client shares the proxy's address for the login brake.
-Then `git pull` and `docker compose up -d`: the new `compose.yml` names the new version's image.
+`MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's own address before upgrading: `compose.proxy.yml` now requires it.
+A `.env` copied from a 9.x `.env.example` holds `MOONIE_REDIRECT_IMAGE=moonie-redirect:local`: empty it (or name the
+new version's image), or `docker compose up -d` keeps running the old local 9.x image and never pulls 10.0, and the
+store key recipes run that old image too. Then `git pull` and `docker compose up -d`: the new `compose.yml` names the
+new version's image.
 
 Rolling back to 9.1 works on a version 4 database: 9.1 ignores the new tables and reads the files again. A password
 changed in Settings, the keys made there, and the Cloudflare token and webhook set there do not exist for 9.1: sign in
