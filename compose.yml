@@ -1,5 +1,6 @@
-# moonie-redirect, deployed with plain Docker Compose (or as a Portainer stack) or with `just run`: compose builds the
-# image from this repository. Values come from .env (see .env.example), the store key and the password from files.
+# moonie-redirect, deployed with plain Docker Compose (or as a Portainer stack) or with `just run`: compose pulls the
+# published image, or builds it from this repository. Values come from .env (see .env.example), the store key and
+# the password from files.
 # Settings (/admin/settings) set the password, API keys, the webhook and the Cloudflare token in the database, which
 # wins over the files: the password, API token and Cloudflare token files are fallbacks.
 #
@@ -10,9 +11,10 @@ name: moonie-redirect
 
 services:
   moonie:
-    # Built from this repository's Dockerfile, and tagged with this name, on the first `docker compose up`
+    # The published image of this version (MOONIE_REDIRECT_IMAGE names another), pulled on the first
+    # `docker compose up`; built from this repository's Dockerfile when it cannot be, or with --build
     build: .
-    image: ${MOONIE_REDIRECT_IMAGE:-moonie-redirect:local}
+    image: ${MOONIE_REDIRECT_IMAGE:-ghcr.io/lunacreatoris/moonie-redirect:9.4.0}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

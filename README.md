@@ -1,11 +1,27 @@
 # moonie-redirect
 
+[![ci](https://github.com/LunaCreatoris/Moonie-Redirect/actions/workflows/ci.yml/badge.svg)](https://github.com/LunaCreatoris/Moonie-Redirect/actions/workflows/ci.yml)
+
 Redirect makes fixed links whose target can change, published three ways: a fixed URL whose path you choose, a short
 TinyURL-style link, or a QR code that holds that short link. When the target moves, you change it in one place and every
 link and printed code keeps working. It never serves or proxies the target. One Python file (`app.py`): Flask and Jinja
 for the pages and the API, waitress as the server, the standard library's `sqlite3` for the one table, `segno` for the
 QR codes and `idna` for international host names. The admin pages are plain ES modules in `static/ui`, with no build
 step.
+
+## Install
+
+The image is published for linux/amd64 and linux/arm64 on GitHub's registry, `ghcr.io/lunacreatoris/moonie-redirect`:
+
+```sh
+git clone https://github.com/LunaCreatoris/Moonie-Redirect.git && cd Moonie-Redirect
+docker pull ghcr.io/lunacreatoris/moonie-redirect:9.4.0
+cp .env.example .env   # set MOONIE_REDIRECT_PUBLIC_BASE_URL, such as http://192.0.2.10:8080
+# create the secret files in secrets/, as .env.example says
+docker compose up -d   # LAN mode, the published image; `docker compose up -d --build` builds this checkout instead
+```
+
+Every step, the reverse proxy and Portainer included, is in [Deploying](#deploying) and in the guide.
 
 ## History
 
@@ -370,7 +386,7 @@ function signedByRedirect(secret, headers, body) {
 
 | Variable                           | Meaning                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------- |
-| `MOONIE_REDIRECT_IMAGE`            | the name compose builds the image under and runs, `moonie-redirect:local` by default |
+| `MOONIE_REDIRECT_IMAGE`            | the image compose runs, the published one of this version by default            |
 | `MOONIE_REDIRECT_SECRETS_DIR`      | the folder holding the secret files, `./secrets` by default; an absolute host path for a Portainer stack |
 | `MOONIE_REDIRECT_PORT`             | LAN mode: the host's port, `8080` by default                               |
 | `MOONIE_REDIRECT_BIND`             | LAN mode: the host address the port listens on, `0.0.0.0` (every one) by default; `127.0.0.1` for a proxy on the host |
@@ -391,8 +407,13 @@ image, the same on macOS, Linux and Windows. `just` lists them.
   `tools/guide_check.py`), `just guide-images-check` (the guide's screenshots), `just compose-check` (`docker compose config` on both modes with `.env.example`: LAN mode
   with only the public address set, which must publish 8080, and proxy mode with the proxy's host too, which must
   publish nothing; in a pinned Docker CLI image, so the stack deploys with no just), `just test` (pytest), `just test-js` (the front's logic under Node) and
-  `just goldens-check`. `just format` formats. It is the only CI: there is no hosted pipeline, and a change merges
-  only on a green local `just ci` (D33).
+  `just goldens-check`, and `just lint-workflows`. `just format` formats. GitHub Actions runs the same `just ci` on
+  every push to `main` and every pull request, on an arm64 Linux runner (`.github/workflows/ci.yml`), and a change
+  merges only on a green `just ci` (D39).
+- `just lint-workflows`: lint the GitHub Actions workflows (actionlint) and their scripts (ShellCheck).
+- A `vX.Y.Z` tag on `main`, equal to `VERSION` in `app.py`, publishes the image for linux/amd64 and linux/arm64 as
+  `ghcr.io/lunacreatoris/moonie-redirect:X.Y.Z` and `:latest`, never over a published version, then opens the GitHub
+  release (`.github/workflows/release.yml`, after the same `just ci`; D39).
 - `just goldens [WALK ...]`: capture the GUI goldens into `tests/goldens` (walks `frame`, `links`, `nanourls`,
   `qrcodes`, `address`, `settings`, `settings-cloudflare`; the last three on the in-memory Cloudflare of the tests,
   `settings` with a webhook receiver on loopback), in the pinned Playwright image on `linux/arm64`, from the real app on a
@@ -420,8 +441,9 @@ image, the same on macOS, Linux and Windows. `just` lists them.
 
 ## Deploying
 
-No image is published on any registry: compose builds it from this repository (`build: .`, tagged
-`MOONIE_REDIRECT_IMAGE`, `moonie-redirect:local` by default). `compose.yml` runs it read-only, with every capability
+Each release publishes the image on GitHub's registry, and `compose.yml` names the one of its version
+(`MOONIE_REDIRECT_IMAGE` names another): compose pulls it, or builds it from this repository (`build: .`) when it
+cannot, and with `--build` (D39). `compose.yml` runs it read-only, with every capability
 dropped, `no-new-privileges`, a 16 MiB `/tmp`, 128 MiB of memory and 64 processes at most. The data lives in the
 `data` volume, and the store key, the password and the token come in as secrets. The app is meant for the LAN only.
 

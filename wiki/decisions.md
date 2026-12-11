@@ -564,3 +564,27 @@ the plugins they mention, are the earlier app this one replaces (see the README'
 - **Undo**: restore the drawing branch of `store_key`, drop `migrate_store_key`, `draw_new_store_key`,
   `swap_store_key`, `Store.reseal`, `Store.sealed_key_ids`, the `store-key-*` commands and recipes, and their tests in
   `tests/test_secretbox.py`; put the rotation back in `ROADMAP.md`.
+
+## D39 · GitHub Actions runs `just ci`, and a tag publishes the image on GitHub's registry
+
+- **What**: supersedes D33, and D34's "no published image". `.github/workflows/ci.yml` runs `just ci` itself, the
+  only step after installing just, on every push to `main` and every pull request, on GitHub's `ubuntu-24.04-arm`
+  runner. `.github/workflows/release.yml`, on a `vX.Y.Z` tag, checks that the tag's commit is on `main` and that the
+  version is `VERSION` in `app.py`, runs the same `ci.yml`, builds the image on one native runner per platform
+  (`ubuntu-24.04` for linux/amd64, `ubuntu-24.04-arm` for linux/arm64, BuildKit pinned by digest, pushed by digest),
+  then tags the two as `ghcr.io/lunacreatoris/moonie-redirect:X.Y.Z` and `:latest`, with the OCI source, licence
+  (`AGPL-3.0-or-later`), version and revision, and opens the GitHub release with the stock `gh`.
+  `.github/scripts/ghcr-tag-absent.sh` asks the registry for the version before the build and again right before
+  the tags are written: a version already there fails the release (one exists only once; `latest` moves). Every
+  third-party action is pinned by its full commit with its version in a comment; each job has only the permissions it
+  uses; `GITHUB_TOKEN` is the only credential. `compose.yml` names that image at the current version
+  (`MOONIE_REDIRECT_IMAGE` still overrides it, empty in `.env.example`) and keeps `build: .`, so compose pulls the
+  image and builds it from the repository only when it cannot be pulled, or with `--build`. `just lint-workflows`
+  (actionlint and ShellCheck, pinned by digest) is part of `just ci`; `tests/test_workflows.py` pins the rest.
+- **Why**: the owner wants each public repository checked by GitHub and its image installable with a plain
+  `docker pull`. The arm64 runner is the goldens' platform (D19), so the hosted `just ci` is the local one, goldens
+  included. Native runners instead of QEMU: no emulation, and the same speed for both platforms. A version never
+  pushed twice keeps a pulled `X.Y.Z` the same bytes forever.
+- **Undo**: delete `.github/`, `tests/test_workflows.py`, the `lint-workflows` recipe and its place in `just ci`, and
+  put back `moonie-redirect:local` as the default image in `compose.yml` and `.env.example`; images already
+  published stay until deleted from the registry by hand.

@@ -1,9 +1,9 @@
 """compose.yml deploys with plain Docker Compose, or as a Portainer stack, with no just, in either mode.
 
 The guide offers two ways to deploy: plain `docker compose` (or Portainer) and the just recipes. These tests pin what
-the first one needs from compose.yml: compose builds the image from the repository itself, every variable it reads
-has a default except the one the app cannot start without, and the secret files can live in any folder of the host,
-as a Portainer stack cannot reach the repository's relative paths.
+the first one needs from compose.yml: compose pulls the published image or builds it from the repository, every
+variable it reads has a default except the one the app cannot start without, and the secret files can live in any
+folder of the host, as a Portainer stack cannot reach the repository's relative paths.
 
 Two modes (D35): compose.yml alone is LAN mode, which publishes the port on the host and needs no network made
 beforehand; compose.proxy.yml, laid over it, is reverse-proxy mode, which drops the published port and joins the
@@ -55,9 +55,18 @@ def recipe(name: str) -> list[str]:
     return body
 
 
-def test_compose_builds_the_image_from_the_repository():
-    assert "    build: .\n    image: ${MOONIE_REDIRECT_IMAGE:-moonie-redirect:local}\n" in LIVE + "\n"
+def test_compose_pulls_the_published_image_or_builds_the_repository():
+    version = re.search(r'^VERSION = "([^"]+)"$', (ROOT / "app.py").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+    # The image the release workflow publishes for this version; compose builds it when it cannot pull it
+    image = f"ghcr.io/lunacreatoris/moonie-redirect:{version}"
+    assert f"    build: .\n    image: ${{MOONIE_REDIRECT_IMAGE:-{image}}}\n" in LIVE + "\n"
     assert (ROOT / "Dockerfile").is_file()
+
+
+def test_the_example_keeps_the_published_image():
+    # A name in .env.example would replace compose.yml's default image in every .env copied from it
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert re.search(r"^MOONIE_REDIRECT_IMAGE=$", example, re.MULTILINE)
 
 
 def test_every_variable_has_a_default_but_the_public_address():
