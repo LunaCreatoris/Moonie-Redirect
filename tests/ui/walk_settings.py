@@ -181,7 +181,7 @@ def field_error(scope, name: str):
 
 def no_failed_login() -> None:
     """The login brake is the process's: a check the walk failed on purpose must not hold the next one a second."""
-    redirect._last_failure = float("-inf")
+    redirect._login_brake.clear()
 
 
 def loading_and_error(live: Live) -> None:

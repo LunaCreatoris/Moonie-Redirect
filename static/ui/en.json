@@ -162,7 +162,7 @@
   "instance.fact_active_many": "{count} sessions open now",
   "instance.fact_active_none": "No session open now",
   "instance.fact_active_one": "{count} session open now",
-  "instance.fact_brake": "A wrong password holds the next attempt for {seconds} s",
+  "instance.fact_brake": "A wrong password holds the next attempt from its address for {seconds} s, doubling up to {max} s",
   "instance.fact_hours": "Sessions last {hours} h",
   "instance.password_change": "Change password",
   "instance.password_confirm": "Confirm the new password",

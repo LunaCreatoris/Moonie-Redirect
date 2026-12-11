@@ -25,4 +25,4 @@ def no_real_network(monkeypatch):
 @pytest.fixture(autouse=True)
 def fresh_login_brake(monkeypatch):
     """The login brake is process-wide: every test starts with no failed login behind it, whatever ran before."""
-    monkeypatch.setattr(app, "_last_failure", float("-inf"))
+    monkeypatch.setattr(app, "_login_brake", app.LoginBrake())

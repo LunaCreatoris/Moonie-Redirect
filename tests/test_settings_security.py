@@ -31,7 +31,12 @@ def sign_in(client, password):
 def test_security_says_where_the_password_comes_from(client, store):
     send = admin(client)
     answer = send("GET", "/api/settings/security").get_json()
-    assert answer == {"password": {"origin": "file"}, "sessions": {"active": 1, "hours": 12}, "login_brake_seconds": 1}
+    assert answer == {
+        "password": {"origin": "file"},
+        "sessions": {"active": 1, "hours": 12},
+        "login_brake_seconds": 1,
+        "login_brake_max_seconds": 60,
+    }
     store.set_setting(app.ADMIN_PASSWORD_SETTING, app.hash_password(NEW))
     assert send("GET", "/api/settings/security").get_json()["password"] == {"origin": "stored"}
 

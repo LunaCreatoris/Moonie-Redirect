@@ -10,6 +10,8 @@ working. It never serves or proxies the target.
 - JSON API under `/api` (scoped bearer keys, or the admin session); the settings under `/api/settings`, session only.
 - `python app.py import-v7 <old.db>` copies the rows of a 7.0.1 database.
 - `python app.py reset-password` drops the password set in the settings and ends every session.
+- `python app.py store-key-migrate|store-key-new|store-key-rotate|store-key-swap <path>` move the store key out of the
+  data volume and rotate it, run by the `just` recipes of the same names.
 
 Everything is in this one file on purpose. Logs carry the path and the status of a visit, never its target.
 """
@@ -22,6 +24,7 @@ import http.client
 import ipaddress
 import json
 import logging
+import math
 import os
 import posixpath
 import random
@@ -34,6 +37,7 @@ import sys
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
@@ -183,10 +187,10 @@ TOKEN_MIN = 32
 SESSION_KEY_FILE, SESSION_KEY_BYTES = "session.key", 32
 LOGO_MAX_BYTES = 256 * 1024
 MAX_LOGGED = 300
-# A login attempt within this many seconds of a failed one is answered 429 at once, by every thread of the process
-LOGIN_BRAKE = 1.0
-_last_failure = float("-inf")
-_failure_lock = threading.Lock()
+# The login brake, per client address (D37): an attempt within LOGIN_BRAKE seconds of a failed one from the same
+# address is answered 429 at once; each further failure doubles the wait, up to LOGIN_BRAKE_MAX. An address quiet for
+# LOGIN_BRAKE_FORGET seconds starts again from the first step, and the brake keeps LOGIN_BRAKE_ADDRESSES at most
+LOGIN_BRAKE, LOGIN_BRAKE_MAX, LOGIN_BRAKE_FORGET, LOGIN_BRAKE_ADDRESSES = 1.0, 60.0, 900.0, 4096
 # What the 7.0.1 server left unquoted in a Location besides letters, digits and `_.-~`: a target is stored in this form,
 # so the Location sent is the stored target, byte for byte, as 7.0.1 sent it
 LOCATION_SAFE = ":/%#?=@[]!$&'()*+,;"
@@ -788,6 +792,32 @@ class Store:
             return "missing", None
         text = box.open(name, row["key_id"], row["nonce"], row["value"])
         return ("unreadable", None) if text is None else ("stored", text)
+
+    def sealed_key_ids(self) -> set[str]:
+        with closing(self._connect(readonly=True)) as conn:
+            return {row["key_id"] for row in conn.execute("SELECT DISTINCT key_id FROM secrets")}
+
+    def reseal(self, old: "SecretBox", new: "SecretBox") -> dict:
+        """`store-key-rotate` (D38): every row `old` opens, sealed again with `new`, in one transaction. A row already
+        under `new` is left (a run again after a cut), and so is a row neither opens: it stays as unreadable as it
+        was."""
+        counts = {"resealed": 0, "already": 0, "unreadable": 0}
+        with self.write() as conn:
+            for row in conn.execute("SELECT name, key_id, nonce, value FROM secrets").fetchall():
+                if row["key_id"] == new.key_id:
+                    counts["already"] += 1
+                    continue
+                text = old.open(row["name"], row["key_id"], row["nonce"], row["value"])
+                if text is None:
+                    counts["unreadable"] += 1
+                    continue
+                key_id, nonce, value = new.seal(row["name"], text)
+                conn.execute(
+                    "UPDATE secrets SET key_id = ?, nonce = ?, value = ?, updated_at = ? WHERE name = ?",
+                    (key_id, nonce, value, now(), row["name"]),
+                )
+                counts["resealed"] += 1
+        return counts
 
     def drop_sealed(self, name: str) -> bool:
         with self.write() as conn:
@@ -3606,10 +3636,25 @@ def draw_file(path: Path, content: bytes) -> bool:
         temp.unlink(missing_ok=True)
 
 
-def store_key(env: dict, data_dir: Path) -> bytes:
-    """The key the secrets are sealed with: MOONIE_REDIRECT_STORE_KEY_FILE (64 hex characters, a compose secret kept
-    apart from the data volume), else `store.key` beside the database, drawn once. A file named but unreadable or
-    malformed stops the start: the app never seals with a key it was not given."""
+def read_key_text(path: Path, label: str) -> str:
+    """The 64 hexadecimal characters of a store key file, or a stop that says what is wrong with it."""
+    try:
+        text = path.read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeDecodeError):
+        raise SystemExit(f"{label} cannot be read: restore it as a file the app can read") from None
+    if STORE_KEY_HEX.fullmatch(text) is None:
+        raise SystemExit(f"{label} is damaged: it must hold 64 hexadecimal characters")
+    return text.lower()
+
+
+def store_key(env: dict, data_dir: Path, sealed_ids: "set[str] | frozenset[str]" = frozenset()) -> bytes:
+    """The key the secrets are sealed with (D38): MOONIE_REDIRECT_STORE_KEY_FILE, 64 hex characters, a compose secret
+    kept apart from the data volume. A file named but unreadable or malformed stops the start: the app never seals
+    with a key it was not given. Without it, a fresh install stops and says how to make one; an older install whose
+    `store.key` the app drew beside the database still opens with it, warned at each start until it is moved out
+    (`just store-key-migrate`). `sealed_ids` are the key ids of the sealed rows: a `store.key` left in the volume that
+    sealed some of them, beside another key file, stops the start rather than leave them unreadable."""
+    legacy = data_dir / STORE_KEY_FILE
     name = env.get("MOONIE_REDIRECT_STORE_KEY_FILE")
     if name:
         try:
@@ -3618,22 +3663,95 @@ def store_key(env: dict, data_dir: Path) -> bytes:
             raise SystemExit("MOONIE_REDIRECT_STORE_KEY_FILE cannot be read") from None
         if STORE_KEY_HEX.fullmatch(text) is None:
             raise SystemExit("MOONIE_REDIRECT_STORE_KEY_FILE must hold 64 hexadecimal characters (just store-key)")
-        return bytes.fromhex(text)
-    path = data_dir / STORE_KEY_FILE
-    if draw_file(path, secrets.token_hex(32).encode() + b"\n"):
-        log.info("drew a new store key into %s", path)
-    try:
-        text = path.read_text(encoding="ascii", errors="replace").strip()
-    except OSError:
-        raise SystemExit(f"{path} cannot be read: restore it as a file the app can read") from None
-    if STORE_KEY_HEX.fullmatch(text) is None:
-        raise SystemExit(f"{path} is damaged: restore it, or delete it and enter the stored secrets again")
+        key = bytes.fromhex(text)
+        if legacy.is_file():
+            try:
+                old = bytes.fromhex(read_key_text(legacy, str(legacy)))
+            except SystemExit:
+                old = None
+            if old == key:
+                log.warning(
+                    "a copy of the store key is still in the data volume, %s: a backup of that volume holds both the"
+                    " secrets and their key; delete it (just store-key-migrate does)",
+                    legacy,
+                )
+            elif old is not None and SecretBox(old).key_id in sealed_ids:
+                raise SystemExit(
+                    f"the stored secrets are sealed with {legacy}, not with MOONIE_REDIRECT_STORE_KEY_FILE's key:"
+                    " put that key in the key file (move the new key file away, then run just store-key-migrate),"
+                    f" or delete {legacy} to drop those secrets and enter them again in Settings"
+                )
+            else:
+                log.warning("%s is unused (no stored secret is sealed with it): delete it from the data volume", legacy)
+        return key
+    if not legacy.exists():
+        raise SystemExit(
+            "no store key: set MOONIE_REDIRECT_STORE_KEY_FILE to a file of 64 hexadecimal characters kept outside the"
+            " data volume (just store-key > secrets/store_key; compose.yml brings it as the store_key secret)"
+        )
+    key = bytes.fromhex(read_key_text(legacy, str(legacy)))
     log.warning(
-        "the store key is %s, in the data volume: a backup of that volume holds both the secrets and their key;"
-        " set MOONIE_REDIRECT_STORE_KEY_FILE to keep it apart",
-        path,
+        "the store key is %s, in the data volume: a backup of that volume holds both the secrets and their key."
+        " Move it to the store_key secret with just store-key-migrate, then set MOONIE_REDIRECT_STORE_KEY_FILE"
+        " (compose.yml does)",
+        legacy,
     )
-    return bytes.fromhex(text)
+    return key
+
+
+def write_key_file(path: Path, text: str, like: Path | None = None) -> bool:
+    """A store key written whole to `path` (`draw_file`), read-only for its owner, and owned as `like` when this runs
+    as root, so the app's user reads it. True when this call made the file."""
+    made = draw_file(path, text.encode() + b"\n")
+    if made:
+        os.chmod(path, 0o400)
+        if like is not None and hasattr(os, "geteuid") and os.geteuid() == 0:
+            owner = like.stat()
+            os.chown(path, owner.st_uid, owner.st_gid)
+    return made
+
+
+def migrate_store_key(data_dir: Path, dest: Path) -> str:
+    """`store-key-migrate` (D38): `store.key` from beside the database to `dest`, the store_key secret file, then out
+    of the volume. Never overwrites another key, and deletes the volume's copy only once `dest` reads back the same
+    key. `moved`, or `nothing` when the volume holds none and `dest` is already a key."""
+    legacy = data_dir / STORE_KEY_FILE
+    if not legacy.exists():
+        if dest.is_file():
+            read_key_text(dest, str(dest))
+            return "nothing"
+        raise SystemExit(f"no store.key in {data_dir} and no key in {dest}: nothing to move (just store-key draws one)")
+    text = read_key_text(legacy, str(legacy))
+    if dest.exists():
+        if read_key_text(dest, str(dest)) != text:
+            raise SystemExit(f"{dest} holds another key: nothing changed. Move it away and run again")
+    else:
+        write_key_file(dest, text, like=legacy)
+    if read_key_text(dest, str(dest)) != text:
+        raise SystemExit(f"{dest} does not read back as {legacy}: {legacy} is kept")
+    legacy.unlink()
+    return "moved"
+
+
+def draw_new_store_key(folder: Path) -> bool:
+    """`store-key-new`: `store_key.new` in the secrets folder, drawn once, owned as `store_key`. A run again after a
+    cut keeps the key that rows may already be sealed with. True when this call drew it."""
+    current = folder / "store_key"
+    read_key_text(current, str(current))
+    return write_key_file(folder / "store_key.new", secrets.token_hex(32), like=current)
+
+
+def swap_store_key(folder: Path) -> bool:
+    """`store-key-swap`: once the rows are resealed, `store_key.new` becomes `store_key` and the key before it
+    `store_key.old`. False when there is no new key to put in place."""
+    new, current = folder / "store_key.new", folder / "store_key"
+    if not new.exists():
+        return False
+    read_key_text(new, str(new))
+    if current.exists():
+        os.replace(current, folder / "store_key.old")
+    os.replace(new, current)
+    return True
 
 
 def hash_password(password: str) -> str:
@@ -3673,23 +3791,126 @@ def check_new_password(value: object) -> str:
     return value
 
 
-def brake_claim() -> float | None:
-    """The login brake (LOGIN_BRAKE), shared by the login and every check of the password in the settings: the claim
-    to try now, or None when a failure is too recent. A success gives the claim back with `brake_release`."""
-    global _last_failure
-    with _failure_lock:
-        moment = time.monotonic()
-        if moment - _last_failure < LOGIN_BRAKE:
-            return None
-        _last_failure = moment
-        return moment
+class LoginBrake:
+    """The login brake (D37), shared by the login and every check of the password in the settings, kept per client
+    address (`brake_key`). `claim` is the right to try now, or None while the address is held; it counts the attempt
+    as a failure at once, so concurrent attempts from one address get one try per wait. A success gives the claim back
+    with `release`, which forgets the address. Entries are ordered by last attempt: a quiet address is dropped after
+    `forget` seconds, and past `size` addresses the oldest goes, so a flood of addresses cannot grow it."""
+
+    def __init__(
+        self,
+        first: float = LOGIN_BRAKE,
+        most: float = LOGIN_BRAKE_MAX,
+        forget: float = LOGIN_BRAKE_FORGET,
+        size: int = LOGIN_BRAKE_ADDRESSES,
+    ) -> None:
+        self.first, self.most, self.forget, self.size = first, most, forget, size
+        # address -> [failures, held until, last attempt]
+        self._entries: OrderedDict[str, list] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def delay(self, failures: int) -> float:
+        return min(self.first * 2 ** min(failures - 1, 32), self.most)
+
+    def _drop_forgotten(self, moment: float) -> None:
+        while self._entries:
+            oldest = next(iter(self._entries.values()))
+            if moment - oldest[2] < self.forget:
+                break
+            self._entries.popitem(last=False)
+
+    def claim(self, address: str) -> float | None:
+        with self._lock:
+            moment = time.monotonic()
+            self._drop_forgotten(moment)
+            entry = self._entries.get(address)
+            if entry is not None and moment < entry[1]:
+                return None
+            failures = (entry[0] if entry is not None else 0) + 1
+            self._entries[address] = [failures, moment + self.delay(failures), moment]
+            self._entries.move_to_end(address)
+            while len(self._entries) > self.size:
+                self._entries.popitem(last=False)
+            return moment
+
+    def release(self, address: str, claim: float) -> None:
+        with self._lock:
+            entry = self._entries.get(address)
+            if entry is not None and entry[2] == claim:
+                del self._entries[address]
+
+    def retry_after(self, address: str) -> int:
+        """Whole seconds until `address` may try again, at least 1."""
+        with self._lock:
+            entry = self._entries.get(address)
+            left = 0.0 if entry is None else entry[1] - time.monotonic()
+        return max(1, math.ceil(left))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
 
 
-def brake_release(claim: float) -> None:
-    global _last_failure
-    with _failure_lock:
-        if _last_failure == claim:
-            _last_failure = float("-inf")
+# One brake for the process, whatever the number of apps in it
+_login_brake = LoginBrake()
+
+
+def brake_key(address: str) -> str:
+    """What the brake counts an address under: an IPv4 address as it is (an IPv4-mapped IPv6 one as IPv4), an IPv6
+    one by its /64, which one host usually holds whole; anything else, as given."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address[:64]
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    if isinstance(ip, ipaddress.IPv6Address):
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def trusted_proxies(value: str | None) -> "tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]":
+    """MOONIE_REDIRECT_TRUSTED_PROXIES: addresses or networks, by commas or spaces, of the reverse proxies whose
+    X-Forwarded-For is believed (D37). None by default: the header is then never read."""
+    networks = []
+    for part in re.split(r"[\s,]+", (value or "").strip()):
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise SystemExit(
+                f"MOONIE_REDIRECT_TRUSTED_PROXIES: {part[:MAX_LOGGED]!r} is not an address or a network"
+            ) from None
+    return tuple(networks)
+
+
+def client_address(remote: str | None, forwarded: list[str], trusted: tuple) -> str:
+    """The client's address: the connection's, unless it is a trusted proxy. Then X-Forwarded-For is read from the
+    right, each hop a trusted proxy wrote, until an address that is not a trusted proxy: that one is the client. What
+    the client wrote itself sits left of it and is never read. A malformed hop stops at the last trusted address."""
+    address = remote or ""
+    hops = [hop.strip() for header in forwarded for hop in header.split(",")]
+
+    def is_trusted(text: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            return False
+        return any(ip.version == net.version and ip in net for net in trusted)
+
+    while hops and is_trusted(address):
+        hop = hops.pop()
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            break
+        address = hop
+    return address
 
 
 def new_api_key() -> str:
@@ -4463,6 +4684,7 @@ def create_app(
         hashed = hashlib.sha256((password or "").encode()).digest()
         secret_key = hmac.new(session_key(store.path.parent), hashed, hashlib.sha256).hexdigest()
     base = public_base(env)
+    trusted = trusted_proxies(env.get("MOONIE_REDIRECT_TRUSTED_PROXIES"))
     app.config.update(
         SECRET_KEY=secret_key,
         MAX_CONTENT_LENGTH=1 << 20,
@@ -4473,7 +4695,7 @@ def create_app(
         PERMANENT_SESSION_LIFETIME=timedelta(hours=SESSION_HOURS),
     )
     app.extensions["store"] = store
-    box = app.extensions["box"] = SecretBox(store_key(env, store.path.parent))
+    box = app.extensions["box"] = SecretBox(store_key(env, store.path.parent, store.sealed_key_ids()))
     sealed = app.extensions["secrets"] = SealedSecrets(store, box)
     file_client = cloudflare_client(env, cloudflare)
 
@@ -4697,6 +4919,12 @@ def create_app(
             return False
         return hmac.compare_digest(hashlib.sha256(given.encode()).digest(), hashlib.sha256(password.encode()).digest())
 
+    def brake_address() -> str:
+        """What the login brake counts this request under: the client's address (D37), the connection's unless a
+        trusted proxy forwarded it."""
+        forwarded = request.headers.getlist("X-Forwarded-For") if trusted else []
+        return brake_key(client_address(request.remote_addr, forwarded, trusted))
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         flags = request.args
@@ -4712,12 +4940,15 @@ def create_app(
         if request.method == "GET":
             return page(200)
         # Check the brake and claim the slot in one step, so concurrent attempts get one try per window
-        claim = brake_claim()
+        address = brake_address()
+        claim = _login_brake.claim(address)
         if claim is None:
             log.warning("login braked")
-            return page(429, form_error="Too many attempts. Try again in 1 s.")
+            wait = _login_brake.retry_after(address)
+            answer, status = page(429, form_error=f"Too many attempts. Try again in {wait} s.")
+            return answer, status, {"Retry-After": str(wait)}
         if is_password(request.form.get("password", "")):
-            brake_release(claim)
+            _login_brake.release(address, claim)
             store.close_session(session.get("sid"))
             session.clear()
             session.permanent = True
@@ -5149,13 +5380,16 @@ def create_app(
 
     def checked_password(body: dict) -> Response | None:
         """The admin's password in `password`, under the login brake: None when it is right, else the refusal."""
-        claim = brake_claim()
+        address = brake_address()
+        claim = _login_brake.claim(address)
         if claim is None:
             log.warning("settings: password check braked")
-            return api_error(429, "too_many_attempts")
+            refused = api_error(429, "too_many_attempts")
+            refused.headers["Retry-After"] = str(_login_brake.retry_after(address))
+            return refused
         given = body.get("password")
         if isinstance(given, str) and is_password(given):
-            brake_release(claim)
+            _login_brake.release(address, claim)
             return None
         log.warning("settings: wrong password")
         return api_error(400, "login_failed", {"password": "wrong password"})
@@ -5166,6 +5400,7 @@ def create_app(
             password={"origin": password_origin()},
             sessions={"active": store.sessions_active(time.time()), "hours": SESSION_HOURS},
             login_brake_seconds=int(LOGIN_BRAKE),
+            login_brake_max_seconds=int(LOGIN_BRAKE_MAX),
         )
 
     @app.post("/api/settings/password")
@@ -5353,6 +5588,45 @@ def create_app(
     return app
 
 
+STORE_KEY_COMMANDS = {
+    "store-key-migrate": "<the store_key secret file to write>",
+    "store-key-new": "<the secrets folder>",
+    "store-key-rotate": "<the new key file>",
+    "store-key-swap": "<the secrets folder>",
+}
+
+
+def store_key_command(command: str, args: list[str]) -> int:
+    """The store key's commands (D38), run by `just store-key-migrate` and `just store-key-rotate`."""
+    if command not in STORE_KEY_COMMANDS or len(args) != 1:
+        print(f"usage: python app.py {command} {STORE_KEY_COMMANDS.get(command, '<path>')}", file=sys.stderr)
+        return 2
+    path = Path(args[0])
+    data_dir = Path(os.environ.get("MOONIE_REDIRECT_DB", "/data/redirect.db")).parent
+    if command == "store-key-migrate":
+        if migrate_store_key(data_dir, path) == "moved":
+            print(f"moved the store key to {path} and out of the data volume: keep a copy of it apart from the backups")
+        else:
+            print(f"nothing to move: no store.key in the data volume, and {path} holds a key")
+    elif command == "store-key-new":
+        made = draw_new_store_key(path)
+        print(f"{'drew' if made else 'kept the'} new key in {path / 'store_key.new'}")
+    elif command == "store-key-rotate":
+        store = Store(Path(os.environ.get("MOONIE_REDIRECT_DB", "/data/redirect.db")))
+        old = SecretBox(store_key(dict(os.environ), data_dir, store.sealed_key_ids()))
+        new = SecretBox(bytes.fromhex(read_key_text(path, str(path))))
+        counts = store.reseal(old, new)
+        print(
+            f"resealed {counts['resealed']}, already under the new key {counts['already']},"
+            f" unreadable and left as they were {counts['unreadable']}"
+        )
+    elif swap_store_key(path):
+        print(f"the new key is {path / 'store_key'}; the one before it is {path / 'store_key.old'}")
+    else:
+        print(f"no {path / 'store_key.new'}: nothing to swap")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     if argv[1:2] == ["import-v7"]:
@@ -5387,8 +5661,10 @@ def main(argv: list[str]) -> int:
             print("no password was set in the settings: MOONIE_REDIRECT_PASSWORD_FILE's is already in force")
         print(f"sessions ended: {ended}")
         return 0
+    if argv[1:2] and argv[1].startswith("store-key-"):
+        return store_key_command(argv[1], argv[2:])
     if len(argv) > 1:
-        print("usage: python app.py [import-v7 <path> | reset-password]", file=sys.stderr)
+        print("usage: python app.py [import-v7 <path> | reset-password | store-key-<command> <path>]", file=sys.stderr)
         return 2
     from waitress import serve
 

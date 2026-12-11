@@ -14,6 +14,7 @@ TOKEN = "t" * 40
 PASSWORD = "correct horse battery staple"
 BASE = "https://go.example.test"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+STORE_KEY = "5e" * 32
 TODAY = datetime.now(UTC).date()
 
 
@@ -21,10 +22,12 @@ TODAY = datetime.now(UTC).date()
 def env(tmp_path):
     (tmp_path / "password").write_text(PASSWORD + "\n")
     (tmp_path / "token").write_text(TOKEN + "\n")
+    (tmp_path / "store_key").write_text(STORE_KEY + "\n")
     return {
         "MOONIE_REDIRECT_DB": str(tmp_path / "data" / "redirect.db"),
         "MOONIE_REDIRECT_PASSWORD_FILE": str(tmp_path / "password"),
         "MOONIE_REDIRECT_API_TOKEN_FILE": str(tmp_path / "token"),
+        "MOONIE_REDIRECT_STORE_KEY_FILE": str(tmp_path / "store_key"),
         "MOONIE_REDIRECT_PUBLIC_BASE_URL": BASE + "/",
     }
 
@@ -34,7 +37,7 @@ def clock(monkeypatch):
     """A clock the test moves by hand, starting with no failed login behind it."""
     now = [1000.0]
     monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(app, "_last_failure", float("-inf"))
+    monkeypatch.setattr(app, "_login_brake", app.LoginBrake())
     return now
 
 
@@ -547,12 +550,6 @@ def test_any_login_within_a_second_of_a_failure_is_429(client, clock):
     clock[0] += 0.2
     assert client.post("/login", data={"password": PASSWORD, "csrf": csrf}).status_code == 302
     assert client.get("/admin/links").status_code == 200
-
-
-def test_the_login_brake_is_shared_by_every_app_and_client(env, clock):
-    first, second = app.create_app(env).test_client(), app.create_app(env).test_client()
-    first.post("/login", data={"password": "nope", "csrf": csrf_of(first)})
-    assert second.post("/login", data={"password": PASSWORD, "csrf": csrf_of(second)}).status_code == 429
 
 
 def test_concurrent_wrong_logins_get_one_try_per_window(env, monkeypatch):

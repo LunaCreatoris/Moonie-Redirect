@@ -97,14 +97,14 @@ async function endSessions(ctx, alert) {
   window.location.assign(LOGGED_OUT)
 }
 
-// The facts of the sign-in: how long a session lasts, how many are open, and the brake on a wrong password
+// The facts of the sign-in: how long a session lasts, how many are open, and the brake on a wrong password, per address
 function facts(ctx, data) {
   const { h } = ctx.ui
   const active = Number.isInteger(data.sessions.active) ? data.sessions.active : 0
   const parts = [
     ctx.t('instance.fact_hours', { hours: String(data.sessions.hours) }),
     ctx.t(byCount(active, 'instance.fact_active_none', 'instance.fact_active_one', 'instance.fact_active_many'), { count: String(active) }),
-    ctx.t('instance.fact_brake', { seconds: String(data.login_brake_seconds) }),
+    ctx.t('instance.fact_brake', { seconds: String(data.login_brake_seconds), max: String(data.login_brake_max_seconds) }),
   ]
   return h(
     'p',

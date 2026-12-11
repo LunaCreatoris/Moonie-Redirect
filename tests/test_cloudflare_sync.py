@@ -386,9 +386,11 @@ def test_without_a_token_the_engine_stays_dormant(tmp_path):
 
 
 def test_the_app_reads_the_token_file_and_starts_no_thread(tmp_path, monkeypatch):
+    (tmp_path / "store_key").write_text("5e" * 32 + "\n")
     env = {
         "MOONIE_REDIRECT_DB": str(tmp_path / "redirect.db"),
         "MOONIE_REDIRECT_PUBLIC_BASE_URL": "https://redirect.lan",
+        "MOONIE_REDIRECT_STORE_KEY_FILE": str(tmp_path / "store_key"),
     }
     assert app.create_app(env).extensions["sync"].client is None
     (tmp_path / "cf").write_text("cf-token-value\n")

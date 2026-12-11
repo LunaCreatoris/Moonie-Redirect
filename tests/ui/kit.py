@@ -89,15 +89,18 @@ class Live:
         self.clock = moment(10, 1, 8, 0)
         (folder / "password").write_text(PASSWORD + "\n", encoding="utf-8")
         (folder / "token").write_text(TOKEN + "\n", encoding="utf-8")
+        # A fixed store key, outside the data folder as the app requires (D38)
+        (folder / "store_key").write_text("5e" * 32 + "\n", encoding="utf-8")
         self.db = folder / "data" / "redirect.db"
         redirect.now = lambda: self.clock
         redirect.draw_code = Codes()
         # The login brake is the process's: a walk starts with no failed login behind it
-        redirect._last_failure = float("-inf")
+        redirect._login_brake.clear()
         self.folder = folder
         settings = {
             "MOONIE_REDIRECT_DB": str(self.db),
             "MOONIE_REDIRECT_API_TOKEN_FILE": str(folder / "token"),
+            "MOONIE_REDIRECT_STORE_KEY_FILE": str(folder / "store_key"),
             "MOONIE_REDIRECT_PUBLIC_BASE_URL": PUBLIC_URL,
         }
         if password:

@@ -36,9 +36,28 @@ The database is migrated on start, with no step to run.
 An install from before the **Settings** page (9.1 or earlier) moves nothing: the secret files keep working, and the
 settings show them as **From file**.
 
-`compose.yml` now expects the `store_key` secret. Create it before the first start, as in
-[Getting started](getting-started.md#secrets), or comment its `store_key` lines out: the app then draws its key in the
-data volume, and a backup of that volume holds both the secrets and their key.
+`compose.yml` expects the `store_key` secret, and the app needs it. Create it before the first start, as in
+[Getting started](getting-started.md#secrets).
+
+### A store key in the volume {#store-key-in-volume}
+
+An install that had commented out the `store_key` lines of `compose.yml` let the app draw its key in the data volume,
+as `store.key`, beside the database. A backup of that volume then holds both the secrets and their key. It keeps
+starting, but the log says so at each start. To move the key out of the volume, from the repository's folder:
+
+```sh
+just store-key-migrate
+```
+
+The recipe copies `store.key` to `secrets/store_key`, with the same owner and read-only, reads the copy back, and only
+then deletes `store.key` from the volume. It never overwrites a `secrets/store_key` that holds another key. The
+instance can keep running meanwhile. Then put the `store_key` lines back in `compose.yml`, or take the repository's,
+and start the instance again. If the secrets folder or the volume have another name, give them:
+`just store-key-migrate /opt/moonie-redirect/secrets moonie-redirect_data`.
+
+If you had already made another `secrets/store_key` while the secrets were encrypted with `store.key`, the instance
+refuses to start rather than leave them unreadable. Move that new file somewhere else, then run
+`just store-key-migrate`.
 
 ## Bring over the links of an earlier install {#import-v7}
 

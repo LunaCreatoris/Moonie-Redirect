@@ -257,7 +257,8 @@ the plugins they mention, are the earlier app this one replaces (see the README'
   0600, written whole then linked, as `session.key`) and every start logs that a backup of the volume then holds both.
   A key file named but unreadable or malformed stops the start. A row sealed with another key, or damaged, reads as
   `unreadable`, never as an error: Cloudflare falls back to the file, else goes off. `SealedSecrets` (`state`, `read`,
-  `write`, `delete` by name) is what the rest of the app uses. No rotation command (ROADMAP).
+  `write`, `delete` by name) is what the rest of the app uses. The key file is required since D38, which also adds
+  the move out of the volume and the rotation.
 - **Why**: SQLCipher would mean a native build per architecture; row-level AEAD keeps the database a plain SQLite file
   that 9.1 still opens, and a copied database alone gives no readable secret. The associated data stops a value from
   being moved to another row; the key id tells a lost key from a damaged row without trying to decrypt.
@@ -513,3 +514,53 @@ the plugins they mention, are the earlier app this one replaces (see the README'
   shift the pages' `order` back down by one), `tools/guide_images.py`, `tests/test_guide_images.py`, the
   `guide-images` and `guide-images-check` recipes, the copy at the end of `just goldens`, and the `img` exception in
   `tests/test_guide.py`.
+
+## D37 · The login brake is per client address, and trusts a forwarded address only from named proxies
+
+- **What**: the brake on wrong passwords (the login and the Settings password checks) is a `LoginBrake` kept per
+  client address instead of one process-wide moment. An attempt from an address within its wait is answered `429` with
+  `Retry-After`, and the login page says the seconds left; the wait is 1 s after the first failure and doubles at each
+  further one, up to 60 s. A success forgets the address; so do 15 quiet minutes. Entries are ordered by last attempt,
+  and past 4096 addresses the oldest goes, so memory stays bounded under a flood of addresses. IPv6 addresses count by
+  their `/64`, IPv4-mapped ones as IPv4. The claim is still taken before the password is checked, so concurrent
+  attempts from one address get one try per wait. The client's address is `REMOTE_ADDR`; when that is a proxy named in
+  `MOONIE_REDIRECT_TRUSTED_PROXIES` (addresses or networks, none by default), `X-Forwarded-For` is read from the right
+  past the trusted proxies, and the first other address is the client; a malformed hop stops at the last trusted
+  address. Only `compose.proxy.yml` passes the variable. A malformed list stops the start. API keys (32 random bytes,
+  no password) have no brake, as before. `/api/settings/security` adds `login_brake_max_seconds`, and the Security tab
+  says the brake doubles.
+- **Why**: with one global moment, one LAN client sending wrong passwords in a loop kept every admin sign-in on `429`
+  (the owner, 2026-12-11). Per address, that client holds only itself, and the doubling takes a guesser from 3600
+  tries an hour to about 60, while a typo still costs one second. A list of trusted networks rather than a hop count:
+  a hop count trusts whatever the client sends whenever the app is reached directly, which LAN mode always allows.
+  Nothing is trusted by default, so a forged header changes nothing unless the owner names a proxy. Evicting the
+  oldest entry rather than refusing new addresses keeps a flood from holding the admin; an attacker that cycles
+  addresses gets one try per address either way.
+- **Undo**: put back `_last_failure` with `brake_claim` and `brake_release`, drop `LoginBrake`, `brake_key`,
+  `client_address`, `trusted_proxies`, the variable in `compose.proxy.yml` and `.env.example`, the `Retry-After`
+  header, `login_brake_max_seconds` with its words in the Security tab, and `tests/test_login_brake.py`.
+
+## D38 · The store key file is required; an older key in the volume is still read, moved out by a recipe
+
+- **What**: without `MOONIE_REDIRECT_STORE_KEY_FILE`, a fresh start stops with `no store key` and the command that
+  makes one; the app never draws `store.key` in the volume any more. An install whose `store.key` the app drew beside
+  the database (the variable unset, as the earlier docs allowed) still opens with it and logs a warning at each start.
+  `just store-key-migrate [folder] [volume]` runs `python app.py store-key-migrate` as root in the built image, with the
+  secrets folder bound by `--mount` (which fails on a missing folder rather than make one) and the data volume: it
+  copies `store.key` to `store_key` (owned like it, mode 0400), reads the copy back, and only then deletes the volume's
+  copy; it never overwrites a different `store_key`, and a run after a cut finishes the move. With the variable set,
+  a `store.key` still in the volume is named in the log; if it is another key and sealed rows carry its key id, the
+  start stops rather than leave them unreadable. `just store-key-rotate [folder]` draws `store_key.new` once
+  (`store-key-new`), stops the service, reseals every row the old key opens under the new one in one transaction
+  (`store-key-rotate` in `docker compose run`, as the app's user), swaps the files (`store-key-swap`: the old key kept
+  as `store_key.old`) and starts the service; each step can run again after a cut (rows already under the new key are
+  left, a row neither key opens stays as it was).
+- **Why**: a backup of the volume held both the sealed secrets and their key, which defeats sealing them (the owner,
+  2026-12-11). `compose.yml` already brought the key as a secret, so only installs that had opted out are affected,
+  and they keep working: no step of the upgrade can lose a secret. Refusing is clearer than drawing the key in a
+  second place outside the volume, which the read-only container cannot write. The rotation is cheap because each row
+  carries its key id: one transaction, idempotent, and the old key kept until the owner deletes it. The helpers run
+  in the built image, not the pinned Python one, so they need no package install on the deployment host.
+- **Undo**: restore the drawing branch of `store_key`, drop `migrate_store_key`, `draw_new_store_key`,
+  `swap_store_key`, `Store.reseal`, `Store.sealed_key_ids`, the `store-key-*` commands and recipes, and their tests in
+  `tests/test_secretbox.py`; put the rotation back in `ROADMAP.md`.

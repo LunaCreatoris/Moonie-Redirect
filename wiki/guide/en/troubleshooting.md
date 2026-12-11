@@ -12,8 +12,12 @@ order: 7
   it in `.env`, see [Getting started](getting-started.md#public-url).
 - **A secret file is missing**: Docker Compose stops before starting the container. Create the file, or comment its
   lines out in `compose.yml`.
+- **`no store key`**: the store key's file is missing. Create `secrets/store_key`, as in
+  [Getting started](getting-started.md#secrets), and keep the `store_key` lines of `compose.yml`.
 - **The store key cannot be read or is malformed**: the file must hold 64 hexadecimal characters and be readable by
   user 10001.
+- **`the stored secrets are sealed with /data/store.key`**: a new `secrets/store_key` was made while the secrets were
+  encrypted with the old key, still in the volume. See [A store key in the volume](upgrading.md#store-key-in-volume).
 - **`the API token must be at least 32 characters`**: the `api_token` file is too short. Generate a new one, as in
   [Getting started](getting-started.md#secrets).
 - **`pull access denied for moonie-redirect`**, in Portainer: the image is not built on the host, and no registry
@@ -41,8 +45,13 @@ again. Sign in with it, then change it.
 
 ## Sign-in answers "Too many attempts" {#too-many-attempts}
 
-After a wrong password, any attempt within the next second is refused, for everyone. If it lasts, a client on the
-network keeps trying a wrong password: find it and stop it. Links, the API and open sessions are not affected.
+After a wrong password, any attempt from the same address is refused for one second. Each further failure doubles the
+wait, up to one minute; a successful sign-in, or a quarter of an hour with no attempt, brings it back to one second.
+The message says how many seconds to wait. Other addresses are not held, and links, the API and open sessions are not
+affected.
+
+If everyone gets this message behind a reverse proxy, the instance sees every client with the proxy's address: give
+it in `MOONIE_REDIRECT_TRUSTED_PROXIES`, see [Behind a reverse proxy](getting-started.md#behind-proxy).
 
 ## A value shows "Cannot be read" {#cannot-be-read}
 

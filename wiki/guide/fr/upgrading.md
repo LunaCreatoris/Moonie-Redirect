@@ -36,9 +36,29 @@ La base est migrée au démarrage, sans étape à lancer.
 Une installation d'avant la page **Settings** (la 9.1 ou plus ancienne) ne bouge pas : les fichiers de secrets
 continuent de servir, et les réglages les montrent **From file**.
 
-`compose.yml` attend maintenant le secret `store_key`. Créez-le avant le premier démarrage, comme dans
-[Démarrer](getting-started.md#secrets), ou commentez ses lignes `store_key` : l'application tire alors sa clé dans le
-volume de données, et une sauvegarde de ce volume contient à la fois les secrets et leur clé.
+`compose.yml` attend le secret `store_key`, et l'application en a besoin. Créez-le avant le premier démarrage, comme
+dans [Démarrer](getting-started.md#secrets).
+
+### Une clé de stockage dans le volume {#store-key-in-volume}
+
+Une installation qui avait commenté les lignes `store_key` de `compose.yml` a laissé l'application tirer sa clé dans
+le volume de données, en `store.key`, à côté de la base. Une sauvegarde de ce volume contient alors à la fois les
+secrets et leur clé. Elle continue de démarrer, mais le journal le signale à chaque démarrage. Pour sortir la clé du
+volume, depuis le dossier du dépôt :
+
+```sh
+just store-key-migrate
+```
+
+La recette copie `store.key` dans `secrets/store_key`, avec le même propriétaire et en lecture seule, relit la copie,
+et ne supprime `store.key` du volume qu'ensuite. Elle n'écrase jamais un `secrets/store_key` qui tient une autre clé.
+L'instance peut tourner pendant ce temps. Remettez ensuite les lignes `store_key` dans `compose.yml`, ou reprenez
+celui du dépôt, et relancez l'instance. Si le dossier des secrets ou le volume ont un autre nom, donnez-les :
+`just store-key-migrate /opt/moonie-redirect/secrets moonie-redirect_data`.
+
+Si vous aviez déjà créé un autre `secrets/store_key` alors que les secrets étaient chiffrés avec `store.key`,
+l'instance refuse de démarrer plutôt que de les rendre illisibles. Déplacez ce nouveau fichier ailleurs, puis lancez
+`just store-key-migrate`.
 
 ## Reprendre les liens d'une installation antérieure {#import-v7}
 
