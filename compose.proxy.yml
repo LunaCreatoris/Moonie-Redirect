@@ -1,5 +1,5 @@
 # Reverse-proxy mode (D35), laid over compose.yml:
-#   docker compose -f compose.yml -f compose.proxy.yml up -d --build      (or: just run-proxy)
+#   docker compose -f compose.yml -f compose.proxy.yml up -d      (or: just run-proxy, which builds this checkout)
 # The host's port is dropped: the proxy reaches the container on its own Docker network, created outside this stack,
 # at moonie-redirect:8080 (the alias below). The labels are Traefik's, as an example; any other proxy ignores them and
 # is pointed at that address instead. MOONIE_REDIRECT_PUBLIC_BASE_URL is then the proxy's public address, in https.

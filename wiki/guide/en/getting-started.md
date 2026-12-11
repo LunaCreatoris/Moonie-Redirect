@@ -6,7 +6,9 @@ order: 1
 
 ## What you need {#requirements}
 
-- A host with Docker and Docker Compose. No image is published: Docker Compose builds it from the repository.
+- A host with Docker and Docker Compose. The image is published on GitHub's registry
+  (`ghcr.io/lunacreatoris/moonie-redirect`): Docker Compose pulls the one of this version, and builds it from the
+  repository only when it cannot be pulled.
 - One of two modes: on the local network's IP, with nothing else, or behind a reverse proxy. See
   [Choose the mode](#mode).
 - A fixed address for the instance, for example `http://192.0.2.10:8080` on the local network, or
@@ -156,17 +158,18 @@ lives in the `data` volume, and the container runs read-only, with no capability
 From the repository's folder, on the LAN's IP:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 Behind a reverse proxy:
 
 ```sh
-docker compose -f compose.yml -f compose.proxy.yml up -d --build
+docker compose -f compose.yml -f compose.proxy.yml up -d
 ```
 
-Docker Compose builds the `moonie-redirect:local` image from the repository's `Dockerfile`, then starts the stack with
-`.env`. `MOONIE_REDIRECT_IMAGE` changes that name if needed. `compose.proxy.yml` needs Docker Compose 2.24 or newer.
+Docker Compose pulls the image published for this version, then starts the stack with `.env`. When it cannot be pulled,
+it is built from the repository's `Dockerfile`; `--build` always builds it. `MOONIE_REDIRECT_IMAGE` names another image
+if needed, such as `moonie-redirect:local`. `compose.proxy.yml` needs Docker Compose 2.24 or newer.
 
 So as not to repeat both `-f`, add the two lines below to `.env`: every `docker compose` command then reads both
 files.
@@ -178,18 +181,10 @@ COMPOSE_FILE=compose.yml,compose.proxy.yml
 
 ### As a Portainer stack {#with-portainer}
 
-Portainer does not build the image reliably: its documentation calls building from a Git stack incomplete, and failing
-on a remote environment. Nor does it see the repository's relative paths, which are kept for its Business Edition. So
-the image is built once on the host, and the stack finds it ready.
-
-On the host Portainer manages, get the repository, create the secrets in an absolute folder, for example
-`/opt/moonie-redirect/secrets`, as in [The secrets](#secrets), then, from the repository's folder, build the image:
-
-```sh
-docker build -t moonie-redirect:local .
-```
-
-Then:
+The stack pulls the published image, so Portainer builds nothing (its documentation calls building from a Git stack
+incomplete, and failing on a remote environment). It does not see the repository's relative paths, which are kept for
+its Business Edition: on the host Portainer manages, create the secrets in an absolute folder, for example
+`/opt/moonie-redirect/secrets`, as in [The secrets](#secrets). Then:
 
 1. In Portainer, open **Stacks**, then **Add stack**, and choose **Web editor**. Paste the content of `compose.yml` and
    delete the `build: .` line.
@@ -204,9 +199,8 @@ Then:
 3. Run **Deploy the stack**.
 
 Portainer's **Repository** type reads `compose.yml` as it is in the repository, changing nothing: it only serves with a
-copy of the repository whose `compose.yml` already suits you, on Portainer's local environment, and once the image is
-built on the host. Then give the repository's address, the reference `refs/heads/main`, the path `compose.yml`, and the
-same environment variables. The web editor stays the simplest.
+copy of the repository whose `compose.yml` already suits you. Then give the repository's address, the reference
+`refs/heads/main`, the path `compose.yml`, and the same environment variables. The web editor stays the simplest.
 
 ### With just {#with-just}
 
@@ -222,13 +216,13 @@ Behind a reverse proxy:
 just run-proxy
 ```
 
-`just run` runs `docker compose up -d --build`, and `just run-proxy` the same command with both files: the same as by
-hand.
+`just run` runs `docker compose up -d --build`, and `just run-proxy` the same command with both files: they build the
+image from your copy of the repository rather than pull it.
 
 ### Check {#check}
 
 Check that the links' address followed by `/health`, for example `http://192.0.2.10:8080/health`, answers
-`{"status": "ok", "version": "9.4.0"}`.
+`{"status": "ok", "version": "10.0.0"}`.
 
 ## First sign-in {#first-login}
 

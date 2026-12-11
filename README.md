@@ -15,7 +15,7 @@ The image is published for linux/amd64 and linux/arm64 on GitHub's registry, `gh
 
 ```sh
 git clone https://github.com/LunaCreatoris/Moonie-Redirect.git && cd Moonie-Redirect
-docker pull ghcr.io/lunacreatoris/moonie-redirect:9.4.0
+docker pull ghcr.io/lunacreatoris/moonie-redirect:10.0.0
 cp .env.example .env   # set MOONIE_REDIRECT_PUBLIC_BASE_URL, such as http://192.0.2.10:8080
 # create the secret files in secrets/, as .env.example says
 docker compose up -d   # LAN mode, the published image; `docker compose up -d --build` builds this checkout instead
@@ -29,7 +29,8 @@ Versions before 8 were an earlier, unpublished app built on a plugin framework, 
 Version 8 rewrote it as this plain standalone app, with no framework under it, keeping its public paths, its table and
 its codes, so links and QR codes printed with 7.0.1 keep working once its rows are imported. Version 9 brought back
 its admin pages, 9.1 its Cloudflare plugin, 9.2 its settings, 9.3 moved the Cloudflare page under Settings, and 9.4
-made the LAN's IP, with no reverse proxy, the default deployment. The `import-v7` command and the upgrade and rollback
+made the LAN's IP, with no reverse proxy, the default deployment. Version 10 requires the store key file and brakes
+failed sign-ins per client address. The `import-v7` command and the upgrade and rollback
 notes below only matter to those earlier installs; a new install can skip them. Files ported from 7.0.1 name their source on their first line.
 
 ## What it does
@@ -57,7 +58,7 @@ Every link also answers at its short link, `/links/<id>`, where `<id>` is 8 lett
 - A visit only reads, on a read-only connection. Each visit logs one line with the path and the status, never the
   target, which may carry a token.
 
-`GET /health` answers `{"status": "ok", "version": "9.4.0"}`, or `503` when the database cannot be read.
+`GET /health` answers `{"status": "ok", "version": "10.0.0"}`, or `503` when the database cannot be read.
 
 ### Admin pages
 
@@ -484,21 +485,22 @@ Two modes (D35):
    `api_token` lines of `compose.yml` out to do without the file. The Cloudflare token file is optional too: set the
    token in Settings, or create its file the same way and uncomment its lines in `compose.yml`.
 4. Start the stack one of two ways, then check `/health`, sign in and change the password in **Settings > Security**:
-   - **Docker Compose**, with nothing else: on the LAN's IP `docker compose up -d --build`; behind a reverse proxy
-     `docker compose -f compose.yml -f compose.proxy.yml up -d --build`. `COMPOSE_PATH_SEPARATOR=,` and
+   - **Docker Compose**, with nothing else: on the LAN's IP `docker compose up -d`; behind a reverse proxy
+     `docker compose -f compose.yml -f compose.proxy.yml up -d`. Both pull the published image of this version.
+     `COMPOSE_PATH_SEPARATOR=,` and
      `COMPOSE_FILE=compose.yml,compose.proxy.yml` in `.env` make every `docker compose` command (`exec`, `logs`,
      `down`) read both files. Upgrading is `git pull` and the same command.
    - **just**: `just run` on the LAN's IP, `just run-proxy` behind a reverse proxy, which run those same commands.
 
-**As a Portainer stack.** Portainer documents building images from a Git stack as not fully implemented, and build
-steps as failing on remote environments; relative paths in a Git stack are a Business Edition option. So: on the
-Docker host, build the image (`docker build -t moonie-redirect:local .`) and put the secrets in an absolute folder;
-then add a stack with the **Web editor**, paste `compose.yml` without its `build: .` line (behind a reverse proxy,
+**As a Portainer stack.** The stack pulls the published image, so Portainer builds nothing (it documents building
+images from a Git stack as not fully implemented, and build steps as failing on remote environments); relative paths
+in a Git stack are a Business Edition option. So: on the Docker host, put the secrets in an absolute folder; then add
+a stack with the **Web editor**, paste `compose.yml` without its `build: .` line (behind a reverse proxy,
 replace its `ports` lines with the `networks` and `labels` lines of `compose.proxy.yml`, and add that file's
 `networks` block), and set `MOONIE_REDIRECT_PUBLIC_BASE_URL` and `MOONIE_REDIRECT_SECRETS_DIR` (that absolute folder)
-in its environment variables. To upgrade, rebuild the image on the host and update the stack, with re-pulling off. A
-**Repository** stack reads `compose.yml` unchanged, so it only suits a copy whose `compose.yml` already fits, on
-Portainer's local environment, with the image built beforehand. The guide's Getting started page walks through it.
+in its environment variables. To upgrade, change the version in its `image` line and update the stack, with
+re-pulling on. A **Repository** stack reads `compose.yml` unchanged, so it only suits a copy whose `compose.yml`
+already fits; **Pull and redeploy** brings the new version. The guide's Getting started page walks through it.
 
 ### Upgrading and rolling back
 
@@ -508,6 +510,11 @@ kept its settings in files (before 9.2) moves nothing else: the files keep worki
 `From file`. This `compose.yml` names a `store_key` secret, and the app needs it: create it before the first start.
 An install that commented its `store_key` lines out, and so has `store.key` in the volume, keeps starting with a
 warning: move the key with `just store-key-migrate` and put the lines back (above, the store key).
+
+**Upgrading to 10.0.** The store key file is required: a new install does not start without it, and an install whose
+key is still in the volume moves it with `just store-key-migrate`. Behind a reverse proxy, set
+`MOONIE_REDIRECT_TRUSTED_PROXIES` before upgrading, or every client shares the proxy's address for the login brake.
+Then `git pull` and `docker compose up -d`: the new `compose.yml` names the new version's image.
 
 Rolling back to 9.1 works on a version 4 database: 9.1 ignores the new tables and reads the files again. A password
 changed in Settings, the keys made there, and the Cloudflare token and webhook set there do not exist for 9.1: sign in

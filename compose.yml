@@ -6,7 +6,7 @@
 #
 # Two modes (D35). This file alone is LAN mode: the app answers in plain http on the host's port, with no reverse proxy
 # and no network to create first. Behind a reverse proxy, lay compose.proxy.yml over it:
-#   docker compose -f compose.yml -f compose.proxy.yml up -d --build      (or: just run-proxy)
+#   docker compose -f compose.yml -f compose.proxy.yml up -d      (or: just run-proxy, which builds this checkout)
 name: moonie-redirect
 
 services:
@@ -14,7 +14,7 @@ services:
     # The published image of this version (MOONIE_REDIRECT_IMAGE names another), pulled on the first
     # `docker compose up`; built from this repository's Dockerfile when it cannot be, or with --build
     build: .
-    image: ${MOONIE_REDIRECT_IMAGE:-ghcr.io/lunacreatoris/moonie-redirect:9.4.0}
+    image: ${MOONIE_REDIRECT_IMAGE:-ghcr.io/lunacreatoris/moonie-redirect:10.0.0}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
