@@ -6,7 +6,9 @@ order: 1
 
 ## Ce qu'il faut {#requirements}
 
-- Un hôte avec Docker et Docker Compose. Aucune image n'est publiée : Docker Compose la construit à partir du dépôt.
+- Un hôte avec Docker et Docker Compose. L'image est publiée sur le registre de GitHub
+  (`ghcr.io/lunacreatoris/moonie-redirect`) : Docker Compose récupère celle de cette version, et ne la construit à
+  partir du dépôt que s'il ne peut pas la récupérer.
 - Un des deux modes : sur l'IP du réseau local, sans rien d'autre, ou derrière un proxy inverse. Voir
   [Choisir le mode](#mode).
 - Une adresse fixe pour l'instance, par exemple `http://192.0.2.10:8080` sur le réseau local, ou
@@ -159,18 +161,19 @@ lui-même.
 Depuis le dossier du dépôt, sur l'IP du LAN :
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 Derrière un reverse proxy :
 
 ```sh
-docker compose -f compose.yml -f compose.proxy.yml up -d --build
+docker compose -f compose.yml -f compose.proxy.yml up -d
 ```
 
-Docker Compose construit l'image `moonie-redirect:local` à partir du `Dockerfile` du dépôt, puis lance la pile avec
-`.env`. `MOONIE_REDIRECT_IMAGE` change ce nom si besoin. `compose.proxy.yml` demande Docker Compose 2.24 ou plus
-récent.
+Docker Compose récupère l'image publiée pour cette version, puis lance la pile avec `.env`. S'il ne peut pas la
+récupérer, il la construit à partir du `Dockerfile` du dépôt ; `--build` la construit toujours. `MOONIE_REDIRECT_IMAGE`
+désigne une autre image si besoin, comme `moonie-redirect:local`. `compose.proxy.yml` demande Docker Compose 2.24 ou
+plus récent.
 
 Pour ne pas répéter les deux `-f`, ajoutez à `.env` les deux lignes suivantes : chaque commande `docker compose` lit
 alors les deux fichiers.
@@ -182,19 +185,10 @@ COMPOSE_FILE=compose.yml,compose.proxy.yml
 
 ### En pile Portainer {#with-portainer}
 
-Portainer ne construit pas l'image de façon fiable : sa documentation dit la construction depuis une pile Git
-incomplète, et en échec sur un environnement distant. Il ne voit pas non plus les chemins relatifs du dépôt, réservés
-à son édition Business. L'image se construit donc une fois sur l'hôte, et la pile la trouve toute prête.
-
-Sur l'hôte que gère Portainer, récupérez le dépôt, créez les secrets dans un dossier absolu, par exemple
-`/opt/moonie-redirect/secrets`, comme dans [Les secrets](#secrets), puis, depuis le dossier du dépôt, construisez
-l'image :
-
-```sh
-docker build -t moonie-redirect:local .
-```
-
-Ensuite :
+La pile récupère l'image publiée : Portainer n'a rien à construire (sa documentation dit la construction depuis une
+pile Git incomplète, et en échec sur un environnement distant). Il ne voit pas les chemins relatifs du dépôt, réservés
+à son édition Business : sur l'hôte que gère Portainer, créez les secrets dans un dossier absolu, par exemple
+`/opt/moonie-redirect/secrets`, comme dans [Les secrets](#secrets). Ensuite :
 
 1. Dans Portainer, ouvrez **Stacks**, puis **Add stack**, et choisissez **Web editor**. Collez-y le contenu de
    `compose.yml` et supprimez la ligne `build: .`.
@@ -209,9 +203,8 @@ Ensuite :
 3. Lancez **Deploy the stack**.
 
 Le type **Repository** de Portainer lit `compose.yml` tel qu'il est dans le dépôt, sans rien y changer : il ne sert
-qu'avec une copie du dépôt dont le `compose.yml` vous convient déjà, sur l'environnement local de Portainer, et une
-fois l'image construite sur l'hôte. Donnez alors l'adresse du dépôt, la référence `refs/heads/main`, le chemin
-`compose.yml`, et les mêmes variables d'environnement. Le plus simple reste l'éditeur web.
+qu'avec une copie du dépôt dont le `compose.yml` vous convient déjà. Donnez alors l'adresse du dépôt, la référence
+`refs/heads/main`, le chemin `compose.yml`, et les mêmes variables d'environnement. Le plus simple reste l'éditeur web.
 
 ### Avec just {#with-just}
 
@@ -227,13 +220,13 @@ Derrière un reverse proxy :
 just run-proxy
 ```
 
-`just run` lance `docker compose up -d --build`, et `just run-proxy` la même commande avec les deux fichiers : la même
-chose qu'à la main.
+`just run` lance `docker compose up -d --build`, et `just run-proxy` la même commande avec les deux fichiers : elles
+construisent l'image à partir de votre copie du dépôt au lieu de la récupérer.
 
 ### Vérifier {#check}
 
 Vérifiez que l'adresse des liens suivie de `/health`, par exemple `http://192.0.2.10:8080/health`, répond
-`{"status": "ok", "version": "9.4.0"}`.
+`{"status": "ok", "version": "10.0.0"}`.
 
 ## Première connexion {#first-login}
 

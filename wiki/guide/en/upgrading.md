@@ -6,30 +6,35 @@ order: 6
 
 ## A new version {#new-version}
 
-From the repository's folder, with Docker Compose:
+Read the notes of the new version below first. Then, from the repository's folder, with Docker Compose:
 
 ```sh
 git pull
-docker compose up -d --build
+docker compose up -d
 ```
 
-Behind a reverse proxy, it is `docker compose -f compose.yml -f compose.proxy.yml up -d --build`, unless `.env` already
-gives `COMPOSE_FILE`. Docker Compose rebuilds the image and recreates the container. With just, it is `git pull` then
+Behind a reverse proxy, it is `docker compose -f compose.yml -f compose.proxy.yml up -d`, unless `.env` already gives
+`COMPOSE_FILE`. The new `compose.yml` names the image of the new version: Docker Compose pulls it and recreates the
+container. If `MOONIE_REDIRECT_IMAGE` names an image of its own, change it yourself. With just, it is `git pull` then
 `just run`, or `just run-proxy`. Without
 Git, download the archive again and replace the repository's files, keeping `.env` and `secrets/`.
 
-As a Portainer stack, update the repository on the host and rebuild the image, as on the
-[first start](getting-started.md#with-portainer):
-
-```sh
-git pull
-docker build -t moonie-redirect:local .
-```
-
-Then, in Portainer, open the stack and run **Update the stack**: the container is recreated on the new image. Leave
-the option that pulls the image from a registry (**Re-pull image**) off: no image is published.
+As a Portainer stack made with the web editor, open the stack, change the version at the end of its `image` line
+(`ghcr.io/lunacreatoris/moonie-redirect:10.0.0`, for example), then run **Update the stack** with **Re-pull image**
+on: the container is recreated on the new image. A **Repository** stack takes the new `compose.yml` with
+**Pull and redeploy**.
 
 The database is migrated on start, with no step to run.
+
+### Upgrading to 10.0 {#upgrade-10-0}
+
+- **The store key file is required.** The app no longer draws a key in the data volume. A new install does not start
+  without `secrets/store_key`, as in [Getting started](getting-started.md#store-key). An install whose key is in the
+  volume keeps starting with a warning: move it out with `just store-key-migrate`, as below.
+- **Behind a reverse proxy**, set `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's address or network before you
+  upgrade. Failed sign-ins are now braked per client address: without it, every client shares the proxy's address,
+  and one wrong password holds back everyone's sign-in. See
+  [Behind a reverse proxy](getting-started.md#behind-proxy).
 
 ### From an earlier install {#earlier-install}
 
@@ -80,7 +85,7 @@ Portainer stack, run the image on the stack's volume, which `docker volume ls` n
 `moonie-redirect_data` for a `moonie-redirect` stack:
 
 ```sh
-docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test moonie-redirect:local python app.py import-v7 /import/moonie.db
+docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test ghcr.io/lunacreatoris/moonie-redirect:10.0.0 python app.py import-v7 /import/moonie.db
 ```
 
 The import opens the file read-only, adds every row whose id and path are free, and prints how many rows it brought

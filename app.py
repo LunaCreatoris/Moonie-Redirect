@@ -56,7 +56,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, session, url_for
 
-VERSION = "9.4.0"
+VERSION = "10.0.0"
 log = logging.getLogger("moonie-redirect")
 
 TABLE = "redirect_links"
