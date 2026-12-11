@@ -167,6 +167,16 @@ def test_an_untrusted_peer_cannot_use_the_header_even_when_a_proxy_is_trusted(en
         (PROXY, f"{TWO}, not-an-address", PROXY, PROXY),
         (PROXY, "", PROXY, PROXY),
         ("2001:db8::7", "2001:db8:1::5", "2001:db8::/64", "2001:db8:1::5"),
+        # A hop with a port (D41): its address, not the proxy's
+        (PROXY, f"{TWO}:5678", PROXY, TWO),
+        (PROXY, "[2001:db8:1::5]:443", PROXY, "2001:db8:1::5"),
+        (PROXY, "[2001:db8:1::5]", PROXY, "2001:db8:1::5"),
+        (PROXY, f"{TWO}:port", PROXY, PROXY),
+        (PROXY, f"{TWO}:99999", PROXY, PROXY),
+        # IPv4-mapped hops and peers against an IPv4 list, the client given as IPv4
+        (PROXY, f"{TWO}, ::ffff:198.51.100.8", "198.51.100.0/24", TWO),
+        ("::ffff:198.51.100.7", TWO, PROXY, TWO),
+        (PROXY, "::ffff:192.0.2.20", PROXY, TWO),
     ],
 )
 def test_the_client_address(remote, forwarded, trusted, expected):
@@ -201,21 +211,125 @@ def test_ipv6_clients_of_one_64_share_a_brake():
 
 
 def test_a_flood_of_addresses_never_grows_the_brake_past_its_size(clock):
-    brake = app.LoginBrake(size=16)
-    for n in range(1000):
-        assert brake.claim(f"203.0.113.{n % 250}/{n}") is not None
-    assert len(brake) == 16
+    brake = app.LoginBrake(size=16, budget=10**6)
+    claims = [brake.claim(f"203.0.113.{n % 250}/{n}") for n in range(1000)]
+    # Every entry is still held: the 17th address goes under the one shared overflow entry, which then holds the rest
+    assert all(claim is not None for claim in claims[:17])
+    assert all(claim is None for claim in claims[17:])
+    assert len(brake) == 17
 
 
-def test_the_oldest_address_goes_first_when_the_brake_is_full(clock):
-    brake = app.LoginBrake(size=2)
+def test_a_full_brake_never_drops_a_held_address(clock):
+    """D40: past its size, the brake used to evict the oldest entry, so cycling 4097 addresses reset every one."""
+    brake = app.LoginBrake(budget=10**6)
+    first = "203.0.113.1"
+    assert brake.claim(first) is not None
+    for n in range(app.LOGIN_BRAKE_ADDRESSES):
+        brake.claim(f"2001:db8:{n:x}::/64")
+    assert brake.claim(first) is None
+    assert len(brake) <= app.LOGIN_BRAKE_ADDRESSES + 1
+
+
+def test_a_full_brake_never_drops_an_escalated_address(clock):
+    brake = app.LoginBrake(size=2, budget=10**6)
+    brake.claim(ONE)
+    clock[0] += 1
+    brake.claim(ONE)  # the second failure: held 2 s
+    clock[0] += 2
+    brake.claim(TWO)
+    clock[0] += 1
+    brake.claim(THREE)
+    # ONE is past its wait but has failed twice: kept, so its next failure is held 4 s, not 1 s
+    assert brake.claim(ONE) is not None
+    clock[0] += 2.5
+    assert brake.claim(ONE) is None
+
+
+def test_a_quiet_first_failure_makes_room_when_the_brake_is_full(clock):
+    brake = app.LoginBrake(size=2, budget=10**6)
     brake.claim(ONE)
     clock[0] += 0.1
     brake.claim(TWO)
-    clock[0] += 0.1
-    brake.claim(THREE)
-    assert brake.claim(ONE) is not None  # forgotten, so not held
+    clock[0] += 1.5
+    # Both are past their one-second wait after one failure: the oldest makes room
+    assert brake.claim(THREE) is not None
+    assert len(brake) == 2
     assert brake.claim(THREE) is None
+
+
+def test_new_addresses_share_the_overflow_entry_when_none_can_make_room(clock):
+    brake = app.LoginBrake(size=2, budget=10**6)
+    for _ in range(2):
+        brake.claim(ONE)
+        brake.claim(TWO)
+        clock[0] += 1
+    # ONE and TWO have failed twice: neither makes room, so the next addresses share one overflow entry
+    assert brake.claim(THREE) is not None
+    assert brake.claim("192.0.2.40") is None
+    assert brake.retry_after("192.0.2.40") == 1
+    clock[0] += 1
+    assert brake.claim("192.0.2.40") is not None
+    # The overflow entry escalates like any other: its second failure holds it 2 s
+    clock[0] += 1.5
+    assert brake.claim("192.0.2.50") is None
+    assert len(brake) == 3
+
+
+# --- The budget across every address (D40) ---
+
+
+def test_the_budget_caps_failures_across_addresses(clock):
+    brake = app.LoginBrake(budget=5, per_minute=6)
+    for n in range(5):
+        assert brake.claim(f"192.0.2.{n + 1}") is not None
+    assert brake.claim("192.0.2.99") is None
+    # One failure comes back every 10 s
+    assert brake.retry_after("192.0.2.99") == 10
+    clock[0] += 10
+    assert brake.claim("192.0.2.99") is not None
+    assert brake.claim("192.0.2.98") is None
+
+
+def test_the_default_budget_holds_a_flood_of_addresses(clock):
+    brake = app.LoginBrake()
+    allowed = sum(brake.claim(f"2001:db8:{n:x}::/64") is not None for n in range(10_000))
+    assert allowed == app.LOGIN_BRAKE_BUDGET
+    clock[0] += 60
+    allowed += sum(brake.claim(f"2001:db8:1:{n:x}::/64") is not None for n in range(10_000))
+    # A minute later, only that minute's share more: the rate caps the guesses across every address
+    assert allowed == app.LOGIN_BRAKE_BUDGET + app.LOGIN_BRAKE_BUDGET_PER_MINUTE
+    assert app.LOGIN_BRAKE_BUDGET_PER_MINUTE * 60 <= 600
+
+
+def test_a_success_gives_its_failure_back_to_the_budget(clock):
+    brake = app.LoginBrake(budget=1)
+    claim = brake.claim(ONE)
+    brake.release(ONE, claim)
+    assert brake.claim(TWO) is not None
+
+
+def test_an_address_that_signed_in_lately_passes_a_spent_budget(clock):
+    brake = app.LoginBrake(budget=1)
+    brake.release(ONE, brake.claim(ONE))
+    assert brake.claim(TWO) is not None
+    assert brake.claim(THREE) is None
+    # ONE signed in a moment ago: a typo of its own is braked per address only
+    clock[0] += 0.5
+    assert brake.claim(ONE) is not None
+    clock[0] += 0.5
+    assert brake.claim(ONE) is None
+
+
+def test_a_flood_behind_a_trusted_proxy_cannot_hold_the_admin(env, clock):
+    flask_app = app.create_app(env | {"MOONIE_REDIRECT_TRUSTED_PROXIES": PROXY})
+    proxy = from_address(flask_app, PROXY)
+    admin = {"X-Forwarded-For": ONE}
+    assert attempt(proxy, PASSWORD, **admin).status_code == 302
+    for n in range(app.LOGIN_BRAKE_BUDGET):
+        assert attempt(proxy, "nope", **{"X-Forwarded-For": f"2001:db8:{n:x}::1"}).status_code == 401
+    held = attempt(proxy, "nope", **{"X-Forwarded-For": "2001:db8:ffff::1"})
+    assert held.status_code == 429 and int(held.headers["Retry-After"]) >= 1
+    assert attempt(proxy, PASSWORD, **admin).status_code == 302
 
 
 def test_forgotten_addresses_leave_the_brake(clock):
@@ -231,3 +345,32 @@ def test_the_settings_say_the_brake_steps(client):
     login(client)
     answer = client.get("/api/settings/security").get_json()
     assert answer["login_brake_seconds"] == 1 and answer["login_brake_max_seconds"] == 60
+
+
+# --- What the start and the first requests say about the proxies (D41) ---
+
+
+def test_a_forwarded_header_from_an_untrusted_peer_is_said_once(flask_app, caplog):
+    client = from_address(flask_app, PROXY)
+    with caplog.at_level("WARNING", logger="moonie-redirect"):
+        client.get("/login", headers={"X-Forwarded-For": ONE})
+        client.get("/login", headers={"X-Forwarded-For": TWO})
+    said = [r.getMessage() for r in caplog.records if "X-Forwarded-For" in r.getMessage()]
+    assert len(said) == 1
+    assert "MOONIE_REDIRECT_TRUSTED_PROXIES" in said[0] and PROXY in said[0]
+
+
+def test_a_forwarded_header_from_a_trusted_proxy_says_nothing(env, caplog):
+    flask_app = app.create_app(env | {"MOONIE_REDIRECT_TRUSTED_PROXIES": PROXY})
+    with caplog.at_level("WARNING", logger="moonie-redirect"):
+        from_address(flask_app, PROXY).get("/login", headers={"X-Forwarded-For": ONE})
+        from_address(flask_app, ONE).get("/login")
+    assert not [r for r in caplog.records if "X-Forwarded-For" in r.getMessage()]
+
+
+@pytest.mark.parametrize(("value", "wide"), [("198.51.100.0/24", True), ("2001:db8::/64", True), (PROXY, False)])
+def test_a_trusted_network_wider_than_one_host_is_said_at_start(env, caplog, value, wide):
+    with caplog.at_level("WARNING", logger="moonie-redirect"):
+        app.create_app(env | {"MOONIE_REDIRECT_TRUSTED_PROXIES": value})
+    said = [r.getMessage() for r in caplog.records if "wider than one host" in r.getMessage()]
+    assert bool(said) == wide

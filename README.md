@@ -80,14 +80,21 @@ so they need JavaScript, and call the JSON API below with the session cookie. En
   is answered `429`, with `Retry-After`; each further failure from that address doubles the wait, up to 60 seconds,
   and a success, or 15 quiet minutes, starts it again from one second. Other addresses are never held: a LAN client
   that keeps trying wrong passwords holds only itself. IPv6 clients count by their `/64`. The brake keeps 4096
-  addresses at most, the oldest going first, so a flood of addresses cannot grow it. Redirects, the API and sessions
+  addresses at most, so a flood of addresses cannot grow it; when it is full, only an address past its wait after a
+  single failure makes room, and new addresses otherwise share one overflow entry, so cycling addresses never resets
+  their counts (D40). Across every address, failed attempts draw on one budget: 20 at once, then 10 a minute (600 an
+  hour at most, however many addresses try). Once it is spent, other addresses wait for it (`429`), except one that
+  signed in successfully within the last 7 days, which only its own brake holds. Redirects, the API and sessions
   already signed in are unaffected. The Settings page's password checks (a new password, a new key) share the same
   brake (`429 too_many_attempts`). API keys are 32 random bytes, checked without a brake.
 - **The client's address** is the connection's. Behind a reverse proxy that is the proxy's, for every client, unless
   `MOONIE_REDIRECT_TRUSTED_PROXIES` names the proxy (addresses or networks, by commas): then `X-Forwarded-For` is read
-  from the right, past the trusted proxies, and the first other address is the client. What a client writes in that
-  header itself is never read, and with no proxy trusted (the default) the header is ignored, so a client cannot dodge
-  its brake, or hold another address, by forging it.
+  from the right, past the trusted proxies, and the first other address is the client. A hop may carry a port
+  (`192.0.2.1:443`, `[2001:db8::1]:443`), and an IPv4-mapped one counts as IPv4 (D41). What a client writes in that
+  header itself is never read, and with no proxy trusted (the default in LAN mode) the header is ignored, so a client
+  cannot dodge its brake, or hold another address, by forging it. The first request that carries the header from an
+  address not trusted is said once in the log, as is, at start, a trusted entry wider than one host: name the proxy's
+  own fixed address, not its network, or every container on that network can forge the header.
 - **Suggested path**: a new link's form comes with a free random path, 6 letters and digits from the short links'
   alphabet, as 7.0.1 drew them; **Random** draws another. A suggestion is not held, so the save still refuses it if
   someone took it in between.
@@ -464,11 +471,14 @@ Two modes (D35):
   `http://moonie-redirect:8080` on that network; a proxy installed on the host keeps LAN mode with
   `MOONIE_REDIRECT_BIND=127.0.0.1` and points at `http://127.0.0.1:8080`. The app needs no forwarded header: it never
   builds its links from the request. The public base URL is the proxy's `https` address. Set
-  `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's address or network (for a proxy in Docker, the subnet of its
-  network, `docker network inspect proxy`), so the login brake holds each client apart rather than all of them as one.
+  `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's own address (the overlay refuses to start without it), so the login
+  brake holds each client apart rather than all of them as one. For a proxy in Docker, give it a fixed address on the
+  proxy network (`ipv4_address` in its compose file, on a network with a declared subnet) and name that address, not
+  the network: every container on the network could otherwise forge `X-Forwarded-For` (D41).
 
 1. Get the repository (`git clone`, or its archive). Copy `.env.example` to `.env` and set
-   `MOONIE_REDIRECT_PUBLIC_BASE_URL` for the mode chosen (and `MOONIE_REDIRECT_HOST` behind a proxy).
+   `MOONIE_REDIRECT_PUBLIC_BASE_URL` for the mode chosen (and `MOONIE_REDIRECT_HOST` and
+   `MOONIE_REDIRECT_TRUSTED_PROXIES` behind a proxy).
 2. Create the secrets, owned by uid 10001, mode 0400 (on Docker Desktop, mode 0444 instead), as `.env.example` says:
 
    ```sh

@@ -21,8 +21,8 @@ is planned. Each one comes back only when a real need asks for it.
   9's login is a server page, so the typed text of an expired session is lost (sessions last 12 hours).
 - **QR code too long for its link**: 7.0.1 said so under the preview. With a very long public base URL, 9's preview and
   file answer `500` rather than a field error.
-- **Login lockout**: the brake is per client address and doubles up to 60 seconds (D37); there is no lockout of an
-  address, and no limit across addresses (a client with many addresses gets one try per address and wait).
+- **Login lockout**: the brake is per client address and doubles up to 60 seconds (D37), under one budget across every
+  address (D40); there is no lockout of an address, and no second tier per IPv6 `/48`.
 - **Webhook delivery log page**: 7.0.1 showed the last delivery only, and so does 9.2 (plus how many events wait). A
   page listing the outbox's rows, with a resend, would come back here.
 - **Import of 7.0.1's keys and webhook**: 7.0.1 kept its API keys and its webhook in its encrypted store; `import-v7`

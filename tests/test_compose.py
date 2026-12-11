@@ -124,9 +124,11 @@ def test_the_proxy_overlay_drops_the_port_and_joins_the_external_network():
     assert set(data) == {"services", "networks"}
 
 
-def test_the_proxy_overlay_needs_only_the_proxys_host():
+def test_the_proxy_overlay_needs_the_proxys_host_and_the_trusted_proxy():
+    """D41: behind a proxy with no trusted proxy, every client shared the proxy's brake; the overlay now stops."""
+    required = {"MOONIE_REDIRECT_HOST", "MOONIE_REDIRECT_TRUSTED_PROXIES"}
     for name, operator in re.findall(r"\$\{([A-Z0-9_]+)(:-|:\?|-|\?)?[^}]*\}", PROXY_LIVE):
-        assert operator == (":?" if name == "MOONIE_REDIRECT_HOST" else ":-"), name
+        assert operator == (":?" if name in required else ":-"), name
 
 
 def test_the_env_example_names_every_variable_compose_reads():
@@ -147,13 +149,17 @@ def test_the_compose_check_runs_in_ci_on_both_modes():
     assert "docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet" in body
     assert f"-e {REQUIRED}=http://192.0.2.10:8080" in body
     assert "-e MOONIE_REDIRECT_HOST=redirect.example.test" in body
+    assert "-e MOONIE_REDIRECT_TRUSTED_PROXIES=198.51.100.7" in body
+    # And the overlay refuses to deploy without the trusted proxy
+    assert "! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet" in body
     assert re.search(
         r'compose_image := "docker:[0-9.]+-cli@sha256:[0-9a-f]{64}"', (ROOT / "justfile").read_text(encoding="utf-8")
     )
 
 
-def test_only_the_proxy_overlay_passes_the_trusted_proxies_and_trusts_none_by_default():
-    """D37: behind the proxy, the login brake reads X-Forwarded-For only from the proxies named; LAN mode has none."""
+def test_only_the_proxy_overlay_passes_the_trusted_proxies_and_requires_them():
+    """D37, D41: behind the proxy, the login brake reads X-Forwarded-For only from the proxies named, which the overlay
+    requires; LAN mode has none."""
     environment = load(PROXY_LIVE)["services"]["moonie"]["environment"]
-    assert environment["MOONIE_REDIRECT_TRUSTED_PROXIES"] == "${MOONIE_REDIRECT_TRUSTED_PROXIES:-}"
+    assert environment["MOONIE_REDIRECT_TRUSTED_PROXIES"].startswith("${MOONIE_REDIRECT_TRUSTED_PROXIES:?")
     assert "MOONIE_REDIRECT_TRUSTED_PROXIES" not in LIVE

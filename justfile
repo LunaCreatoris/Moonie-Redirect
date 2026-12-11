@@ -50,10 +50,11 @@ format:
 guide-check:
     @docker run --rm -v "{{justfile_directory()}}":/src:ro {{private_words_mount}} -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PYTHONDONTWRITEBYTECODE=1 {{python_image}} sh -c "pip install -q {{markdown_pin}} && python tools/guide_check.py wiki/guide --repo Moonie-Redirect {{private_words_option}}"
 
-# Check that both modes deploy with plain Docker Compose, from the defaults of .env.example: LAN mode (compose.yml) with only the public address, publishing 8080; proxy mode (compose.proxy.yml over it) with the proxy's host too, publishing nothing
+# Check that both modes deploy with plain Docker Compose, from the defaults of .env.example: LAN mode (compose.yml) with only the public address, publishing 8080; proxy mode (compose.proxy.yml over it) with the proxy's host and its trusted address too, publishing nothing, and refused without that address
 compose-check:
     docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=http://192.0.2.10:8080 {{compose_image}} sh -c 'docker compose --env-file .env.example config --quiet && docker compose --env-file .env.example config | grep -q "published: \"8080\""'
-    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test {{compose_image}} sh -c 'docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet && ! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config | grep -q "published:"'
+    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test -e MOONIE_REDIRECT_TRUSTED_PROXIES=198.51.100.7 {{compose_image}} sh -c 'docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet && ! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config | grep -q "published:"'
+    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test {{compose_image}} sh -c '! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet 2>/dev/null'
 
 # Run the tests of the front's logic (static/ui) under Node
 test-js:

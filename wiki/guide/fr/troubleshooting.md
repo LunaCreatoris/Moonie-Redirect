@@ -52,6 +52,10 @@ Après un mot de passe faux, toute tentative depuis la même adresse est refusé
 seconde. Le message dit combien de secondes attendre. Les autres adresses ne sont pas retenues, et les liens, l'API et
 les sessions ouvertes ne sont pas touchés.
 
+Toutes adresses confondues, les tentatives échouées sont aussi limitées, à quelques-unes par minute. Quand beaucoup
+d'adresses échouent à la fois, les autres attendent aussi, sauf une adresse qui s'est connectée avec succès dans les
+7 derniers jours, que seuls ses propres échecs retiennent.
+
 Si tout le monde reçoit ce message derrière un reverse proxy, l'instance voit chaque client avec l'adresse du proxy :
 donnez celle-ci dans `MOONIE_REDIRECT_TRUSTED_PROXIES`, voir
 [Derrière un reverse proxy](getting-started.md#behind-proxy).
