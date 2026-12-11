@@ -117,6 +117,12 @@ def session_ends(live: Live) -> None:
     """A session gone under a page: the next call goes to the login, which comes back to that page."""
     page = live.page
     live.open("/admin/qrcodes?new=1")
+    # The new form's preview is still on its way when the page says loaded. Every answer of a signed-in session sets
+    # its cookie afresh, so an answer that lands after the cookies are cleared signs the browser back in, and the reload
+    # below would stay on the page. The page settles first, and the session ends on the server too: a cookie that comes
+    # back from any late answer then names a session that is gone.
+    expect(page.locator("#page .redirect-qr-frame")).to_have_attribute("aria-busy", "false")
+    live.app.extensions["store"].end_sessions()
     live.context.clear_cookies()
     page.locator("#reload").click()
     expect(page).to_have_url(f"{live.base}/login?expired=1&next=%2Fadmin%2Fqrcodes%3Fnew%3D1")
