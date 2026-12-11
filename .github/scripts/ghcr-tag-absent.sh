@@ -8,11 +8,14 @@ set -euo pipefail
 image=${1:?usage: ghcr-tag-absent.sh ghcr.io/<owner>/<name> <tag>}
 tag=${2:?usage: ghcr-tag-absent.sh ghcr.io/<owner>/<name> <tag>}
 repository=${image#ghcr.io/}
-token=$(curl -fsS -u "${GITHUB_ACTOR:?}:${GITHUB_TOKEN:?}" "https://ghcr.io/token?scope=repository:${repository}:pull" | jq -r .token)
+# curl reads the credentials from its standard input as a config: never on its command line, which every process of
+# the runner can read
+auth=$(printf 'user = "%s:%s"' "${GITHUB_ACTOR:?}" "${GITHUB_TOKEN:?}")
+token=$(curl -fsS --config - "https://ghcr.io/token?scope=repository:${repository}:pull" <<<"$auth" | jq -r .token)
 accept="application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json"
 accept="$accept,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json"
-status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" \
-  "https://ghcr.io/v2/${repository}/manifests/${tag}")
+headers=$(printf 'header = "Authorization: Bearer %s"\nheader = "Accept: %s"' "$token" "$accept")
+status=$(curl -sS --config - -o /dev/null -w '%{http_code}' "https://ghcr.io/v2/${repository}/manifests/${tag}" <<<"$headers")
 case $status in
   404) echo "${image}:${tag} is not published yet" ;;
   200) echo "${image}:${tag} is already published: a version is never pushed twice" >&2; exit 1 ;;

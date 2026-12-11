@@ -87,3 +87,14 @@ def test_the_gate_lints_the_workflows():
     ci = re.search(r"^ci: (.*)$", JUSTFILE, re.MULTILINE).group(1).split()
     assert "lint-workflows" in ci
     assert re.search(r'^actionlint_image := "rhysd/actionlint:[0-9.]+@sha256:[0-9a-f]{64}"$', JUSTFILE, re.MULTILINE)
+
+
+def test_the_registry_check_never_puts_a_credential_on_a_command_line():
+    """Arguments are readable by every process of the runner: curl reads the credentials from its standard input."""
+    script = (ROOT / ".github" / "scripts" / "ghcr-tag-absent.sh").read_text(encoding="utf-8")
+    calls = [line for line in script.splitlines() if re.search(r"\bcurl\b", line) and not line.startswith("#")]
+    assert calls
+    for line in calls:
+        assert "--config -" in line
+        assert not re.search(r"(-u|--user|-H|--header)\s", line)
+        assert "GITHUB_TOKEN" not in line and "${token}" not in line and "$token" not in line
