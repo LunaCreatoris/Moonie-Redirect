@@ -31,3 +31,10 @@ is planned. Each one comes back only when a real need asks for it.
   routed to plugins and incoming `/api/{plugin}/{action}` calls: 9.2 sends the three link events only.
 - **Keys made by keys**: 7.0.1's child keys (`parent`, `revoke_children`); 9.2's keys are made by the admin session
   only.
+- **Image provenance and digest pinning**: `compose.yml` names the published image by its version tag, which the
+  release never pushes twice but a token with `packages:write` could; `latest` moves on any `vX.Y.Z` tag on `main`,
+  an older line's patch included; the release builds with `--provenance=false --sbom=false`, so there is no signed
+  attestation to check. Pinning `compose.yml` by digest would need the digest written after the build (a second
+  commit per release), and attestations (`actions/attest-build-provenance`, or cosign) need `id-token: write` and
+  `attestations: write` on the release job plus a check on the deploying side. Left out for now: one owner, one
+  registry, and the release's tag checks; it comes back if the image is consumed by others or deployed unattended.
