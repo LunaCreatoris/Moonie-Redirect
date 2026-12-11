@@ -22,9 +22,9 @@ services:
     restart: unless-stopped
     environment:
       MOONIE_REDIRECT_PUBLIC_BASE_URL: ${MOONIE_REDIRECT_PUBLIC_BASE_URL:?set MOONIE_REDIRECT_PUBLIC_BASE_URL in .env}
-      # The key the Cloudflare token and the webhook secret are sealed with, kept outside the data volume. Without the
-      # store_key lines (this one, its entry below and its secret) the app draws store.key in the volume, which a backup
-      # of the volume then holds too
+      # The key the Cloudflare token and the webhook secret are sealed with, kept outside the data volume. Required: a
+      # new install does not start without it (D38). An older install whose store.key the app drew in the volume moves
+      # it here with `just store-key-migrate`
       MOONIE_REDIRECT_STORE_KEY_FILE: /run/secrets/store_key
       MOONIE_REDIRECT_PASSWORD_FILE: /run/secrets/password
       MOONIE_REDIRECT_API_TOKEN_FILE: /run/secrets/api_token
@@ -50,7 +50,7 @@ volumes:
 # The files sit in ./secrets beside this file, or in the folder MOONIE_REDIRECT_SECRETS_DIR names (an absolute path on
 # the host for a Portainer stack, which does not see this repository's relative paths)
 secrets:
-  # 64 hexadecimal characters (`openssl rand -hex 32 > secrets/store_key`), readable by uid 10001; back it up apart
+  # Required: 64 hexadecimal characters (`just store-key > secrets/store_key`), readable by uid 10001; back it up apart
   store_key:
     file: ${MOONIE_REDIRECT_SECRETS_DIR:-./secrets}/store_key
   # The admin password, on one line, readable by uid 10001 (the app's user); a password set in Settings wins over it

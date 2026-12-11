@@ -12,8 +12,13 @@ order: 7
   Donnez-la dans `.env`, voir [Démarrer](getting-started.md#public-url).
 - **Un fichier de secret manque** : Docker Compose s'arrête avant de lancer le conteneur. Créez le fichier, ou
   commentez ses lignes dans `compose.yml`.
+- **`no store key`** : le fichier de la clé de stockage manque. Créez `secrets/store_key`, comme dans
+  [Démarrer](getting-started.md#secrets), et gardez les lignes `store_key` de `compose.yml`.
 - **La clé de stockage est illisible ou mal formée** : le fichier doit contenir 64 caractères hexadécimaux et être
   lisible par l'utilisateur 10001.
+- **`the stored secrets are sealed with /data/store.key`** : un nouveau `secrets/store_key` a été créé alors que les
+  secrets étaient chiffrés avec l'ancienne clé, restée dans le volume. Voir
+  [Une clé de stockage dans le volume](upgrading.md#store-key-in-volume).
 - **`the API token must be at least 32 characters`** : le fichier `api_token` est trop court. Tirez-en un nouveau, comme
   dans [Démarrer](getting-started.md#secrets).
 - **`pull access denied for moonie-redirect`**, dans Portainer : l'image n'est pas construite sur l'hôte, et aucun
@@ -42,9 +47,14 @@ La commande efface le mot de passe réglé dans **Settings** et ferme toutes les
 
 ## La connexion répond « Too many attempts » {#too-many-attempts}
 
-Après un mot de passe faux, toute tentative dans la seconde qui suit est refusée, pour tout le monde. Si cela dure, un
-client du réseau essaie sans cesse un mauvais mot de passe : trouvez-le et arrêtez-le. Les liens, l'API et les
-sessions ouvertes ne sont pas touchés.
+Après un mot de passe faux, toute tentative depuis la même adresse est refusée pendant une seconde. Chaque nouvel
+échec double l'attente, jusqu'à une minute ; une connexion réussie, ou un quart d'heure sans essai, la remet à une
+seconde. Le message dit combien de secondes attendre. Les autres adresses ne sont pas retenues, et les liens, l'API et
+les sessions ouvertes ne sont pas touchés.
+
+Si tout le monde reçoit ce message derrière un reverse proxy, l'instance voit chaque client avec l'adresse du proxy :
+donnez celle-ci dans `MOONIE_REDIRECT_TRUSTED_PROXIES`, voir
+[Derrière un reverse proxy](getting-started.md#behind-proxy).
 
 ## Une valeur affiche « Cannot be read » {#cannot-be-read}
 

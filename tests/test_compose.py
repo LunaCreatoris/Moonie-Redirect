@@ -108,8 +108,10 @@ def test_the_proxy_overlay_drops_the_port_and_joins_the_external_network():
     assert labels["traefik.http.routers.moonie-redirect.rule"].startswith("Host(`${MOONIE_REDIRECT_HOST:?")
     assert labels["traefik.http.routers.moonie-redirect.entrypoints"] == "${MOONIE_REDIRECT_ENTRYPOINT:-websecure}"
     assert labels["traefik.http.services.moonie-redirect.loadbalancer.server.port"] == "8080"
-    # An overlay only: the image, the secrets and the hardening stay in compose.yml
-    assert set(service) == {"ports", "networks", "labels"}
+    # An overlay only: the image, the secrets and the hardening stay in compose.yml; its one variable is the
+    # trusted proxies (D37)
+    assert set(service) == {"ports", "networks", "labels", "environment"}
+    assert set(service["environment"]) == {"MOONIE_REDIRECT_TRUSTED_PROXIES"}
     assert set(data) == {"services", "networks"}
 
 
@@ -139,3 +141,10 @@ def test_the_compose_check_runs_in_ci_on_both_modes():
     assert re.search(
         r'compose_image := "docker:[0-9.]+-cli@sha256:[0-9a-f]{64}"', (ROOT / "justfile").read_text(encoding="utf-8")
     )
+
+
+def test_only_the_proxy_overlay_passes_the_trusted_proxies_and_trusts_none_by_default():
+    """D37: behind the proxy, the login brake reads X-Forwarded-For only from the proxies named; LAN mode has none."""
+    environment = load(PROXY_LIVE)["services"]["moonie"]["environment"]
+    assert environment["MOONIE_REDIRECT_TRUSTED_PROXIES"] == "${MOONIE_REDIRECT_TRUSTED_PROXIES:-}"
+    assert "MOONIE_REDIRECT_TRUSTED_PROXIES" not in LIVE

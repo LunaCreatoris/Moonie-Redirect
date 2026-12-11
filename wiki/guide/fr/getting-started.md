@@ -67,8 +67,15 @@ Le conteneur y répond à l'adresse `moonie-redirect:8080`. L'adresse des liens 
 - **Un proxy inverse installé sur l'hôte lui-même** : gardez le mode LAN, avec `MOONIE_REDIRECT_BIND=127.0.0.1`, et
   faites-le pointer vers `http://127.0.0.1:8080`. Le port ne répond alors qu'à l'hôte.
 
-Le proxy transmet les requêtes telles quelles : l'application n'a besoin d'aucun en-tête particulier, et n'écrit
-jamais ses liens à partir de la requête.
+Le proxy transmet les requêtes telles quelles : l'application n'écrit jamais ses liens à partir de la requête.
+
+Donnez en revanche l'adresse du proxy dans `MOONIE_REDIRECT_TRUSTED_PROXIES`, dans `.env` : une adresse ou un réseau,
+ou plusieurs séparés par des virgules. Pour un proxy dans Docker, c'est le sous-réseau de son réseau, que donne
+`docker network inspect proxy`. Le frein de connexion lit alors l'adresse du client dans l'en-tête `X-Forwarded-For`
+que ce proxy ajoute, et retient chaque client à part. Sans elle, tous les clients ont l'adresse du proxy : un client
+qui se trompe de mot de passe retient la connexion de tous. L'en-tête n'est jamais lu d'un client qui n'est pas un
+proxy de confiance, et ce qu'un client y écrit lui-même est ignoré. Voir
+[Trop de tentatives](troubleshooting.md#too-many-attempts).
 
 ## L'adresse des liens {#public-url}
 
@@ -103,7 +110,7 @@ sudo chmod 0400 secrets/*
 ```
 
 - `store_key` est la **clé de stockage** : 64 caractères hexadécimaux. `just store-key > secrets/store_key` en tire
-  une aussi.
+  une aussi. Elle est obligatoire : sans elle, l'instance refuse de démarrer.
 - `password` est le mot de passe de l'administrateur, sur une ligne.
 - `api_token` est un jeton d'API qui a tous les droits. Il reste facultatif : une fois connecté, vous ferez plutôt des
   clés limitées dans les réglages. Pour vous en passer, commentez ses lignes dans `compose.yml`.
@@ -121,8 +128,24 @@ Le dossier peut être ailleurs : `MOONIE_REDIRECT_SECRETS_DIR`, dans `.env`, en 
 La clé de stockage chiffre dans la base les deux valeurs que l'application doit relire : le jeton Cloudflare et le
 secret du webhook. Elle reste hors du volume de données.
 
+Elle est obligatoire. Sans le fichier `secrets/store_key`, l'instance s'arrête au démarrage et dit comment le créer :
+elle ne tire jamais de clé dans le volume, pour qu'une sauvegarde du volume ne contienne jamais les secrets avec leur
+clé. Une installation plus ancienne qui gardait sa clé dans le volume continue de démarrer ; pour la sortir de là,
+voir [Mettre à jour](upgrading.md#store-key-in-volume).
+
 **Gardez-en une copie à part**, dans un gestionnaire de mots de passe par exemple, loin des sauvegardes du volume
 `data` : la base seule ne donne aucun secret lisible. Sans la clé, il faudra saisir de nouveau ces deux valeurs.
+
+Pour changer de clé, depuis le dossier du dépôt :
+
+```sh
+just store-key-rotate
+```
+
+La recette tire une nouvelle clé dans `secrets/store_key.new`, arrête l'instance, chiffre de nouveau le jeton
+Cloudflare et le secret du webhook avec elle, en une seule transaction, la met à la place de `secrets/store_key`, garde
+l'ancienne dans `secrets/store_key.old`, puis relance l'instance. Si elle est interrompue, relancez-la : elle reprend
+avec la même nouvelle clé. Sauvegardez la nouvelle clé, puis supprimez `store_key.old`.
 
 ## Lancer {#start}
 

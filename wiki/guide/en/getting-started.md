@@ -67,8 +67,14 @@ The container answers there at `moonie-redirect:8080`. The links' address is the
 - **A reverse proxy installed on the host itself**: keep the LAN mode, with `MOONIE_REDIRECT_BIND=127.0.0.1`, and point
   it at `http://127.0.0.1:8080`. The port then answers the host alone.
 
-The proxy passes the requests on as they are: the app needs no particular header, and never writes its links from the
-request.
+The proxy passes the requests on as they are: the app never writes its links from the request.
+
+Do give the proxy's address in `MOONIE_REDIRECT_TRUSTED_PROXIES`, in `.env`: an address or a network, or several
+separated by commas. For a proxy in Docker, that is its network's subnet, as `docker network inspect proxy` gives it.
+The login brake then reads the client's address in the `X-Forwarded-For` header that proxy adds, and holds each client
+apart. Without it, every client has the proxy's address: one client that gets the password wrong holds everyone's
+sign-in. The header is never read from a client that is not a trusted proxy, and what a client writes in it itself is
+ignored. See [Too many attempts](troubleshooting.md#too-many-attempts).
 
 ## The links' address {#public-url}
 
@@ -103,6 +109,7 @@ sudo chmod 0400 secrets/*
 ```
 
 - `store_key` is the **store key**: 64 hexadecimal characters. `just store-key > secrets/store_key` draws one too.
+  It is required: without it, the instance refuses to start.
 - `password` is the admin password, on one line.
 - `api_token` is an API token with every right. It stays optional: once signed in, you will usually make
   scoped keys instead, in the settings. To do without it, comment its lines out in `compose.yml`.
@@ -120,8 +127,23 @@ The folder can be elsewhere: `MOONIE_REDIRECT_SECRETS_DIR`, in `.env`, gives its
 The store key encrypts, in the database, the two values the app must read back: the Cloudflare token and the webhook's
 secret. It stays outside the data volume.
 
+It is required. Without the `secrets/store_key` file, the instance stops at start and says how to make it: it never
+draws a key in the volume, so that a backup of the volume never holds the secrets with their key. An older install
+that kept its key in the volume keeps starting; to move it out, see [Upgrading](upgrading.md#store-key-in-volume).
+
 **Keep a copy of it apart**, in a password manager for example, away from the backups of the `data` volume: the
 database alone gives no readable secret. Without the key, you will have to enter those two values again.
+
+To change the key, from the repository's folder:
+
+```sh
+just store-key-rotate
+```
+
+The recipe draws a new key into `secrets/store_key.new`, stops the instance, encrypts the Cloudflare token and the
+webhook's secret again with it, in one transaction, puts it in place of `secrets/store_key`, keeps the old one in
+`secrets/store_key.old`, then starts the instance again. If it is cut short, run it again: it goes on with the same new
+key. Back the new key up, then delete `store_key.old`.
 
 ## Start {#start}
 

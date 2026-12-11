@@ -59,10 +59,18 @@ so they need JavaScript, and call the JSON API below with the session cookie. En
   however much it is used, or at its **Log out** (the glyph at the bottom of the sidebar), which ends it on the server
   too, so a copy of the cookie stops working with it. Other browsers signed in stay signed in. A page whose session
   ended goes to the login, which says so.
-- Any sign-in attempt within one second of a failed one is answered `429`. The brake is global, not per client: a LAN
-  client that keeps trying wrong passwords keeps admin sign-in on `429` for everyone while it tries. Redirects, the API
-  and sessions already signed in are unaffected. The Settings page's password checks (a new password, a new key) share
-  the same brake (`429 too_many_attempts`).
+- **The login brake is per client address** (D37). An attempt within one second of a failed one from the same address
+  is answered `429`, with `Retry-After`; each further failure from that address doubles the wait, up to 60 seconds,
+  and a success, or 15 quiet minutes, starts it again from one second. Other addresses are never held: a LAN client
+  that keeps trying wrong passwords holds only itself. IPv6 clients count by their `/64`. The brake keeps 4096
+  addresses at most, the oldest going first, so a flood of addresses cannot grow it. Redirects, the API and sessions
+  already signed in are unaffected. The Settings page's password checks (a new password, a new key) share the same
+  brake (`429 too_many_attempts`). API keys are 32 random bytes, checked without a brake.
+- **The client's address** is the connection's. Behind a reverse proxy that is the proxy's, for every client, unless
+  `MOONIE_REDIRECT_TRUSTED_PROXIES` names the proxy (addresses or networks, by commas): then `X-Forwarded-For` is read
+  from the right, past the trusted proxies, and the first other address is the client. What a client writes in that
+  header itself is never read, and with no proxy trusted (the default) the header is ignored, so a client cannot dodge
+  its brake, or hold another address, by forging it.
 - **Suggested path**: a new link's form comes with a free random path, 6 letters and digits from the short links'
   alphabet, as 7.0.1 drew them; **Random** draws another. A suggestion is not held, so the save still refuses it if
   someone took it in between.
@@ -259,15 +267,29 @@ and ends every session, so the file's password counts again.
 
 The two values the app must read back, the Cloudflare token and the webhook's secret, are sealed in the database with
 AES-256-GCM under the **store key**: 64 hexadecimal characters in `MOONIE_REDIRECT_STORE_KEY_FILE`, a compose secret
-kept outside the data volume (`openssl rand -hex 32 > secrets/store_key`, or `just store-key > secrets/store_key`).
-Without that variable the app draws `store.key` once beside the database and logs at each start that a backup of the
-volume then holds both the secrets and their key. A key file named but unreadable or malformed stops the start.
+kept outside the data volume (`just store-key > secrets/store_key`, or `openssl rand -hex 32 > secrets/store_key`). It
+is required (D38): without it a new install does not start, and says how to make one, so a backup of the volume never
+holds the secrets with their key. A key file named but unreadable or malformed stops the start.
+
+- **An older install whose key is in the volume.** Before, without that variable, the app drew `store.key` beside the
+  database. Such an install keeps working: the app still opens it, and logs a warning at each start. Move it out with
+  `just store-key-migrate` (the stack can keep running): it copies `store.key` to `secrets/store_key` (owned like it,
+  mode 0400), reads the copy back, and only then deletes it from the volume. It never overwrites a different
+  `secrets/store_key`. Then make sure `compose.yml` brings the `store_key` secret (its lines are no longer optional)
+  and start the stack again. Another secrets folder or volume: `just store-key-migrate <folder> <volume>`.
+- A `store.key` left in the volume beside the key file is named in the log. If it is another key and the stored
+  secrets are sealed with it, the app stops rather than leave them unreadable: put that key in the key file
+  (`just store-key-migrate` once the new key file is moved away), or delete `store.key` and enter the secrets again.
+- **A new key**: `just store-key-rotate` draws `secrets/store_key.new`, stops the stack, seals every stored secret
+  again under the new key in one transaction, puts the new key in `secrets/store_key` (the one before it kept as
+  `secrets/store_key.old`) and starts the stack again. Cut short, it is run again: the new key is drawn once, and the
+  rows already sealed with it are left. Delete `store_key.old` once the new key is backed up.
 
 - Back the key file up apart from the database (a password manager): the database alone gives no readable secret.
   The password hash and the keys' digests need no key.
 - A database restored without its key, or a changed key: the sealed values show as `Cannot be read`. Cloudflare falls
   back to its file, else goes off; the webhook sends nothing and its events wait. Enter the Cloudflare token and the
-  webhook's secret again. There is no command to change the key (`ROADMAP.md`).
+  webhook's secret again.
 
 ### The webhook
 
@@ -317,7 +339,7 @@ function signedByRedirect(secret, headers, body) {
 
 | Method | Path | Does |
 | ------ | ---- | ---- |
-| GET | `/api/settings/security` | `{password: {origin}, sessions: {active, hours}, login_brake_seconds}` |
+| GET | `/api/settings/security` | `{password: {origin}, sessions: {active, hours}, login_brake_seconds, login_brake_max_seconds}` |
 | POST | `/api/settings/password` | `{password, new_password}`: `204`; `400 login_failed`, `400 invalid`, `429 too_many_attempts` |
 | POST | `/api/settings/sessions/end` | ends every session, this one included (`204`) |
 | GET | `/api/settings/keys` | `{keys: [{id, name, prefix, scopes, created_at, last_used_at, origin}], known_scopes}` |
@@ -334,7 +356,8 @@ function signedByRedirect(secret, headers, body) {
 | Variable                           | Meaning                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------- |
 | `MOONIE_REDIRECT_PUBLIC_BASE_URL`  | the address links and QR codes are written with, such as `https://go.example.test`; required, the app refuses to start without it (never the request's host) |
-| `MOONIE_REDIRECT_STORE_KEY_FILE`   | the store key (above), 64 hexadecimal characters; with none, `store.key` is drawn beside the database |
+| `MOONIE_REDIRECT_STORE_KEY_FILE`   | required: the store key (above), 64 hexadecimal characters; with none, only an older install's `store.key` beside the database is read, with a warning |
+| `MOONIE_REDIRECT_TRUSTED_PROXIES`  | optional: the reverse proxies whose `X-Forwarded-For` gives the client's address to the login brake, addresses or networks by commas; none by default |
 | `MOONIE_REDIRECT_PASSWORD_FILE`    | fallback: a file holding the admin password, while none is set in Settings; with neither, nobody can sign in |
 | `MOONIE_REDIRECT_API_TOKEN_FILE`   | fallback: a file holding an API token with every scope, 32 characters or more; optional once keys are made in Settings |
 | `MOONIE_REDIRECT_SECRET_KEY_FILE`  | optional: the key that signs the session cookie; otherwise 32 random bytes drawn once into `session.key` beside the database (mode 0600), mixed with the file's password |
@@ -389,6 +412,9 @@ image, the same on macOS, Linux and Windows. `just` lists them.
 - `just lock`: re-pin `requirements*.txt` (needs `uv` on the host).
 - `just import-v7 <path>`: import a 7.0.1 database (below).
 - `just store-key`: print a new store key; `just store-key > secrets/store_key` makes the compose secret.
+- `just store-key-migrate [folder] [volume]`: move the `store.key` an older install kept in the data volume to
+  `secrets/store_key`, then out of the volume.
+- `just store-key-rotate [folder]`: seal the stored secrets again under a new store key, the stack stopped meanwhile.
 - `just reset-password`: in the running stack, drop the password set in Settings and end every session, so the
   password file counts again.
 
@@ -414,7 +440,9 @@ Two modes (D35):
   its entrypoint in `MOONIE_REDIRECT_ENTRYPOINT`. Any other proxy in Docker ignores the labels and is pointed at
   `http://moonie-redirect:8080` on that network; a proxy installed on the host keeps LAN mode with
   `MOONIE_REDIRECT_BIND=127.0.0.1` and points at `http://127.0.0.1:8080`. The app needs no forwarded header: it never
-  builds its links from the request. The public base URL is the proxy's `https` address.
+  builds its links from the request. The public base URL is the proxy's `https` address. Set
+  `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's address or network (for a proxy in Docker, the subnet of its
+  network, `docker network inspect proxy`), so the login brake holds each client apart rather than all of them as one.
 
 1. Get the repository (`git clone`, or its archive). Copy `.env.example` to `.env` and set
    `MOONIE_REDIRECT_PUBLIC_BASE_URL` for the mode chosen (and `MOONIE_REDIRECT_HOST` behind a proxy).
@@ -422,14 +450,14 @@ Two modes (D35):
 
    ```sh
    install -d -m 0700 secrets
-   openssl rand -hex 32 > secrets/store_key
+   openssl rand -hex 32 > secrets/store_key      # or: just store-key > secrets/store_key
    printf '%s\n' 'a long admin password' > secrets/password
    openssl rand -hex 32 > secrets/api_token
    sudo chown 10001:10001 secrets/* && sudo chmod 0400 secrets/*
    ```
 
-   Keep a copy of the store key apart from the backups of the `data` volume. `MOONIE_REDIRECT_SECRETS_DIR` moves the
-   folder elsewhere.
+   The store key is required: the app does not start without it. Keep a copy of it apart from the backups of the
+   `data` volume. `MOONIE_REDIRECT_SECRETS_DIR` moves the folder elsewhere.
 3. The API token file is an optional fallback: once signed in, make scoped keys in Settings instead, and comment the
    `api_token` lines of `compose.yml` out to do without the file. The Cloudflare token file is optional too: set the
    token in Settings, or create its file the same way and uncomment its lines in `compose.yml`.
@@ -455,8 +483,9 @@ Portainer's local environment, with the image built beforehand. The guide's Gett
 The database is migrated on start, from schema v1 (8.0.0) to v4 (the Cloudflare address and state, the admin sessions,
 then the settings, sealed secrets, API keys and the webhook's outbox), with no step to run. An earlier install that
 kept its settings in files (before 9.2) moves nothing else: the files keep working and Settings shows them as
-`From file`. This `compose.yml` names a `store_key` secret: create it before the first start, or comment its
-`store_key` lines to let the app draw `store.key` in the volume.
+`From file`. This `compose.yml` names a `store_key` secret, and the app needs it: create it before the first start.
+An install that commented its `store_key` lines out, and so has `store.key` in the volume, keeps starting with a
+warning: move the key with `just store-key-migrate` and put the lines back (above, the store key).
 
 Rolling back to 9.1 works on a version 4 database: 9.1 ignores the new tables and reads the files again. A password
 changed in Settings, the keys made there, and the Cloudflare token and webhook set there do not exist for 9.1: sign in

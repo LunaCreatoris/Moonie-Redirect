@@ -2,6 +2,11 @@
 
 python_image := "python:3.13.18-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"
 image := "moonie-redirect:local"
+# What the store key recipes run on: the image compose built (MOONIE_REDIRECT_IMAGE, as in .env), the secrets folder
+# (MOONIE_REDIRECT_SECRETS_DIR, else ./secrets) and the data volume compose made
+app_image := env("MOONIE_REDIRECT_IMAGE", image)
+secrets_dir := env("MOONIE_REDIRECT_SECRETS_DIR", justfile_directory() / "secrets")
+data_volume := "moonie-redirect_data"
 in_python := "docker run --rm -v \"" + justfile_directory() + "\":/src -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 " + python_image + " sh -c"
 # The front's tests run under this Node, pinned by tag and digest (multi-platform index)
 node_image := "node:22.21.1-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c"
@@ -95,6 +100,18 @@ lock:
 # Print a new store key (64 hex characters): just store-key > secrets/store_key
 store-key:
     @{{in_python}} "python -c 'import secrets; print(secrets.token_hex(32))'"
+
+# Move the store.key the app drew in the data volume of an older install to the store_key secret file, then out of the volume (D38): just store-key-migrate [secrets folder] [volume]
+store-key-migrate dir=secrets_dir volume=data_volume:
+    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" --mount "type=volume,source={{volume}},target=/data" {{app_image}} python app.py store-key-migrate /keys/store_key
+
+# Seal the stored secrets again under a new store key, the stack stopped meanwhile; the key before it stays as store_key.old (D38): just store-key-rotate [secrets folder]
+store-key-rotate dir=secrets_dir:
+    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" {{app_image}} python app.py store-key-new /keys
+    docker compose stop moonie
+    docker compose run --rm --no-deps -v "{{absolute_path(dir)}}/store_key.new:/run/new_store_key:ro" moonie python app.py store-key-rotate /run/new_store_key
+    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" {{app_image}} python app.py store-key-swap /keys
+    docker compose start moonie
 
 # In the running stack, drop the password set in Settings and end every session: the password file counts again
 reset-password:

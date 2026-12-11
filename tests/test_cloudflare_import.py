@@ -157,7 +157,12 @@ def old_db(path, *, op_kind=None, extra=()):
 def env(tmp_path, monkeypatch):
     db = tmp_path / "data" / "redirect.db"
     monkeypatch.setenv("MOONIE_REDIRECT_DB", str(db))
-    return {"MOONIE_REDIRECT_DB": str(db), "MOONIE_REDIRECT_PUBLIC_BASE_URL": "https://redirect.lan"}
+    (tmp_path / "store_key").write_text("5e" * 32 + "\n")
+    return {
+        "MOONIE_REDIRECT_DB": str(db),
+        "MOONIE_REDIRECT_PUBLIC_BASE_URL": "https://redirect.lan",
+        "MOONIE_REDIRECT_STORE_KEY_FILE": str(tmp_path / "store_key"),
+    }
 
 
 def store_of(env):

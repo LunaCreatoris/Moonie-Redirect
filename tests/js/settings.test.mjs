@@ -87,7 +87,7 @@ function fakeServer() {
   const cloudflareAnswer = () => ({ token: { ...state.token }, item_limit: { ...state.limit } })
   const routes = {
     'GET /api/settings/security': () =>
-      json(200, { password: { origin: state.password }, sessions: { active: state.active, hours: 12 }, login_brake_seconds: 1 }),
+      json(200, { password: { origin: state.password }, sessions: { active: state.active, hours: 12 }, login_brake_seconds: 1, login_brake_max_seconds: 60 }),
     'POST /api/settings/password': (body) => {
       if (state.braked) return json(429, { error: 'too_many_attempts' })
       if (body.password !== PASSWORD) return json(400, { error: 'login_failed', fields: { password: 'wrong password' } })

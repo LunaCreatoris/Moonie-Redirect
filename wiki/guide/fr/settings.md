@@ -19,8 +19,9 @@ fichier. Chaque valeur dit d'où elle vient : **Set here**, **From file** ou **N
   sessions se ferment, la vôtre reste ouverte.
 - **End all sessions** ferme toutes les sessions, la vôtre comprise.
 
-Après un mot de passe faux, toute nouvelle tentative pendant une seconde est refusée, pour tout le monde. Les
-redirections, l'API et les sessions déjà ouvertes ne sont pas touchées.
+Après un mot de passe faux, toute nouvelle tentative depuis la même adresse est refusée pendant une seconde, et
+chaque nouvel échec double l'attente, jusqu'à une minute. Les autres adresses, les redirections, l'API et les sessions
+déjà ouvertes ne sont pas touchées.
 
 Un mot de passe oublié se remet à zéro depuis l'hôte : voir [Dépannage](troubleshooting.md#lost-password).
 
@@ -72,7 +73,8 @@ Le jeton Cloudflare et le secret du webhook sont chiffrés dans la base avec la
 d'empreinte, et n'ont pas besoin de la clé.
 
 Une base restaurée sans sa clé, ou une clé changée : ces deux valeurs s'affichent **Cannot be read**. Saisissez-les de
-nouveau. Restaurer la base ferme aussi toutes les sessions.
+nouveau. Restaurer la base ferme aussi toutes les sessions. Pour changer de clé sans rien ressaisir, voir
+[La clé de stockage](getting-started.md#store-key).
 
 Le détail est dans la section
 [Settings](https://github.com/LunaCreatoris/Moonie-Redirect/blob/main/README.md#settings) du README.

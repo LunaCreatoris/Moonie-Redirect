@@ -18,8 +18,8 @@ Each value says where it comes from: **Set here**, **From file** or **Not set**.
   ends, yours stays open.
 - **End all sessions** ends every session, yours included.
 
-After a wrong password, any new attempt within one second is refused, for everyone. Redirects, the API and sessions
-already open are not affected.
+After a wrong password, any new attempt from the same address is refused for one second, and each further failure
+doubles the wait, up to one minute. Other addresses, redirects, the API and sessions already open are not affected.
 
 A forgotten password is reset from the host: see [Troubleshooting](troubleshooting.md#lost-password).
 
@@ -69,7 +69,8 @@ The Cloudflare token and the webhook's secret are encrypted in the database with
 need the key.
 
 A database restored without its key, or a changed key: those two values show **Cannot be read**. Enter them again.
-Restoring the database also ends every session.
+Restoring the database also ends every session. To change the key without entering anything again, see
+[The store key](getting-started.md#store-key).
 
 The details are in the
 [Settings](https://github.com/LunaCreatoris/Moonie-Redirect/blob/main/README.md#settings) section of the README.

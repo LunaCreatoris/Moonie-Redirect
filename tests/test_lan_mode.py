@@ -21,9 +21,11 @@ POLICY_HEADERS = ("Content-Security-Policy", "X-Content-Type-Options", "Referrer
 @pytest.fixture
 def env(tmp_path):
     (tmp_path / "password").write_text(PASSWORD + "\n")
+    (tmp_path / "store_key").write_text("5e" * 32 + "\n")
     return {
         "MOONIE_REDIRECT_DB": str(tmp_path / "data" / "redirect.db"),
         "MOONIE_REDIRECT_PASSWORD_FILE": str(tmp_path / "password"),
+        "MOONIE_REDIRECT_STORE_KEY_FILE": str(tmp_path / "store_key"),
         "MOONIE_REDIRECT_PUBLIC_BASE_URL": LAN_BASE,
     }
 

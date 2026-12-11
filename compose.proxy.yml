@@ -6,6 +6,10 @@
 services:
   moonie:
     ports: !reset []
+    environment:
+      # The proxies whose X-Forwarded-For gives the client's address to the login brake (D37): addresses or networks,
+      # such as the proxy network's subnet. Empty, none is trusted, and every client counts as the proxy's address
+      MOONIE_REDIRECT_TRUSTED_PROXIES: ${MOONIE_REDIRECT_TRUSTED_PROXIES:-}
     networks:
       proxy:
         aliases: [moonie-redirect]
