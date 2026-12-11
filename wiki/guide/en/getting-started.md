@@ -71,12 +71,14 @@ The container answers there at `moonie-redirect:8080`. The links' address is the
 
 The proxy passes the requests on as they are: the app never writes its links from the request.
 
-Do give the proxy's address in `MOONIE_REDIRECT_TRUSTED_PROXIES`, in `.env`: an address or a network, or several
-separated by commas. For a proxy in Docker, that is its network's subnet, as `docker network inspect proxy` gives it.
-The login brake then reads the client's address in the `X-Forwarded-For` header that proxy adds, and holds each client
+Do give the proxy's own address in `MOONIE_REDIRECT_TRUSTED_PROXIES`, in `.env`: `compose.proxy.yml` stops without it.
+Several are separated by commas. For a proxy in Docker, give it a fixed address on the proxy network (`ipv4_address`
+in its own compose file, on a network created with a subnet) and name that address, not the whole network: any other
+container on that network could otherwise write the header and pass for any client. The instance's log warns, at
+start, about an entry wider than one address. The login brake then reads the client's address in the `X-Forwarded-For` header that proxy adds, and holds each client
 apart. Without it, every client has the proxy's address: one client that gets the password wrong holds everyone's
 sign-in. The header is never read from a client that is not a trusted proxy, and what a client writes in it itself is
-ignored. See [Too many attempts](troubleshooting.md#too-many-attempts).
+ignored. The first time the header comes from an address that is not trusted, the log says so. See [Too many attempts](troubleshooting.md#too-many-attempts).
 
 ## The links' address {#public-url}
 
@@ -144,8 +146,10 @@ just store-key-rotate
 
 The recipe draws a new key into `secrets/store_key.new`, stops the instance, encrypts the Cloudflare token and the
 webhook's secret again with it, in one transaction, puts it in place of `secrets/store_key`, keeps the old one in
-`secrets/store_key.old`, then starts the instance again. If it is cut short, run it again: it goes on with the same new
-key. Back the new key up, then delete `store_key.old`.
+`secrets/store_key.old`, then starts the instance again. If `store_key.old` is already there, from an earlier change,
+the old key goes to `store_key.old.1`, then `.2`, and so on: no key is ever overwritten. If it is cut short, run it
+again: it goes on with the same new key. Back the new key up. Keep each `store_key.old` file apart for as long as you
+keep backups taken before that change, as they need it. The recipe runs the image Docker Compose runs.
 
 ## Start {#start}
 

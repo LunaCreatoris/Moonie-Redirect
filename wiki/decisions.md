@@ -588,3 +588,56 @@ the plugins they mention, are the earlier app this one replaces (see the README'
 - **Undo**: delete `.github/`, `tests/test_workflows.py`, the `lint-workflows` recipe and its place in `just ci`, and
   put back `moonie-redirect:local` as the default image in `compose.yml` and `.env.example`; images already
   published stay until deleted from the registry by hand.
+
+## D40 · The login brake has a budget across every address, and a full brake never drops a count
+
+- **What**: refines D37 after the 10.0.0 security audit. Beside the per-address waits, every failed attempt draws on one
+  process-wide budget, a token bucket of 20 that refills 10 a minute (`LOGIN_BRAKE_BUDGET`,
+  `LOGIN_BRAKE_BUDGET_PER_MINUTE`): once it is spent, an attempt is answered `429` with the seconds until the next
+  token. An address that signed in successfully within the last 7 days (`LOGIN_BRAKE_KNOWN_FOR`, kept in memory for
+  4096 addresses at most) does not draw on it and is held by its own wait only; a success gives its claim's token
+  back. When the 4096 entries are full, only an entry past its wait after a single failure makes room (the oldest
+  such); an entry still held, or that failed more than once, is never dropped, and with none to drop a new address
+  counts under one shared `overflow` entry, which escalates like any other.
+- **Why**: evicting the oldest entry reset the count of any address once 4096 others had tried, so a client with more
+  than 4096 addresses (one routed IPv6 `/48` is 65 536 `/64` keys) cycled them for a first-failure wait each time,
+  bounded only by the server's speed. D37's "one try per address either way" held per cycle, not overall. The budget
+  caps guessing at 600 an hour across every address, whatever their number, against 3600 before D37; a single noisy
+  LAN client is held by its own doubling wait long before it spends the budget, so the 2026-12-11 complaint does not
+  come back, and the admin's own address keeps signing in through a flood. The overflow entry keeps memory bounded
+  without handing a new address a fresh count.
+- **Undo**: drop the budget, the known addresses and the overflow entry from `LoginBrake` (back to `popitem(last=False)`
+  past `size`), the three constants, and their tests in `tests/test_login_brake.py`.
+
+## D41 · Proxy mode requires the trusted proxy, by its own address, and says what it cannot trust
+
+- **What**: `compose.proxy.yml` requires `MOONIE_REDIRECT_TRUSTED_PROXIES` (`${...:?}`), and `just compose-check`
+  checks that the overlay refuses to deploy without it. The docs name the reverse proxy's own fixed address on the
+  proxy network, no longer the network's subnet. At start, the log warns about each trusted entry wider than one host;
+  the first request carrying `X-Forwarded-For` from a peer that is not trusted is logged once, with that peer.
+  `X-Forwarded-For` hops (and the connection's address) are read with a port (`192.0.2.1:443`, `[2001:db8::1]:443`)
+  and IPv4-mapped IPv6 ones as IPv4, so they compare with an IPv4 list; a hop that is still not an address stops the
+  walk at the last trusted one, as before.
+- **Why**: in proxy mode with no trusted proxy, every client shares the proxy's brake key, and since D37 one wrong
+  password a minute, sent as `Retry-After` expires, held every sign-in. Trusting the whole subnet let any other
+  container on the shared proxy network forge the header: fresh keys at will, or the admin's address to hold it.
+  Proxies such as Traefik may write a port or an IPv4-mapped form, which collapsed every client to the proxy's key.
+- **Undo**: put `:-` back in `compose.proxy.yml` and drop the third line of `just compose-check`, drop `forwarded_ip`,
+  `is_trusted_proxy` (back to `ipaddress.ip_address` in `client_address`), the two warnings, and their tests.
+
+## D42 · The store key recipes run compose's image, and a rotation never overwrites an older key
+
+- **What**: `just store-key-migrate` and the `docker run` steps of `just store-key-rotate` take their image from
+  `docker compose config --images moonie`, the image compose runs (`MOONIE_REDIRECT_IMAGE` from the shell or `.env`,
+  else `compose.yml`'s default), and stop with a clear error when it resolves none; they keep `--network none` and
+  `--mount`, which `docker compose run` cannot give. The justfile's `app_image` (`moonie-redirect:local` by default) is
+  gone. `store-key-swap` links the key before it to the first free name of `store_key.old`, `store_key.old.1`, ...
+  (or finds it already there, the same bytes), then `os.replace`s `store_key.new` over `store_key`: `store_key` is
+  never missing, a run after a cut finishes, and when only `store_key.new` is left it is put in place.
+- **Why**: the recipes ran `moonie-redirect:local`, which a pull-based install does not have and an upgrader from 9.x
+  has in its old version, and with the variable exported empty they ran an unpinned `python` image as root with the
+  secrets folder mounted. Resolving through compose runs the same image as the stack, with no second default to keep
+  in step. A second rotation replaced `store_key.old`, dropping the key that backups older than the first rotation
+  need; and a cut between the two renames left no `store_key`, so a re-run stopped at its first step.
+- **Undo**: put back `app_image := env("MOONIE_REDIRECT_IMAGE", image)` and `{{app_image}}` in the recipes, and the two
+  `os.replace` of `swap_store_key` with its boolean result; drop their tests in `tests/test_secretbox.py`.

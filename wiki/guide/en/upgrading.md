@@ -31,10 +31,14 @@ The database is migrated on start, with no step to run.
 - **The store key file is required.** The app no longer draws a key in the data volume. A new install does not start
   without `secrets/store_key`, as in [Getting started](getting-started.md#store-key). An install whose key is in the
   volume keeps starting with a warning: move it out with `just store-key-migrate`, as below.
-- **Behind a reverse proxy**, set `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's address or network before you
-  upgrade. Failed sign-ins are now braked per client address: without it, every client shares the proxy's address,
-  and one wrong password holds back everyone's sign-in. See
+- **Behind a reverse proxy**, set `MOONIE_REDIRECT_TRUSTED_PROXIES` to the proxy's own address before you upgrade:
+  `compose.proxy.yml` now stops without it. Failed sign-ins are now braked per client address: without it, every
+  client would share the proxy's address, and one wrong password would hold back everyone's sign-in. See
   [Behind a reverse proxy](getting-started.md#behind-proxy).
+- **Empty `MOONIE_REDIRECT_IMAGE` in `.env`.** A `.env` copied from a 9.x `.env.example` holds
+  `MOONIE_REDIRECT_IMAGE=moonie-redirect:local`. Leave the line empty, `MOONIE_REDIRECT_IMAGE=`: otherwise
+  `docker compose up -d` keeps running the old local 9.x image and never pulls 10.0, and the store key recipes run
+  that old image too.
 
 ### From an earlier install {#earlier-install}
 

@@ -32,10 +32,14 @@ La base est migrée au démarrage, sans étape à lancer.
   Une nouvelle installation ne démarre pas sans `secrets/store_key`, comme dans
   [Démarrer](getting-started.md#store-key). Une installation dont la clé est dans le volume continue de démarrer,
   avec un avertissement : sortez-la avec `just store-key-migrate`, comme plus bas.
-- **Derrière un reverse proxy**, donnez l'adresse ou le réseau du proxy dans `MOONIE_REDIRECT_TRUSTED_PROXIES` avant
-  de mettre à jour. Les connexions refusées sont désormais freinées par adresse de client : sans elle, tous les
-  clients ont l'adresse du proxy, et un seul mot de passe faux retient la connexion de tous. Voir
-  [Derrière un reverse proxy](getting-started.md#behind-proxy).
+- **Derrière un reverse proxy**, donnez l'adresse propre du proxy dans `MOONIE_REDIRECT_TRUSTED_PROXIES` avant de
+  mettre à jour : `compose.proxy.yml` s'arrête désormais sans elle. Les connexions refusées sont désormais freinées
+  par adresse de client : sans elle, tous les clients auraient l'adresse du proxy, et un seul mot de passe faux
+  retiendrait la connexion de tous. Voir [Derrière un reverse proxy](getting-started.md#behind-proxy).
+- **Videz `MOONIE_REDIRECT_IMAGE` dans `.env`.** Un `.env` copié du `.env.example` d'une version 9.x contient
+  `MOONIE_REDIRECT_IMAGE=moonie-redirect:local`. Laissez la ligne vide, `MOONIE_REDIRECT_IMAGE=` : sinon
+  `docker compose up -d` continue de lancer l'ancienne image locale 9.x et ne récupère jamais la 10.0, et les recettes
+  de la clé de stockage lancent elles aussi cette ancienne image.
 
 ### Depuis une installation antérieure {#earlier-install}
 

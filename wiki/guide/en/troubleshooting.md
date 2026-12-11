@@ -50,6 +50,10 @@ wait, up to one minute; a successful sign-in, or a quarter of an hour with no at
 The message says how many seconds to wait. Other addresses are not held, and links, the API and open sessions are not
 affected.
 
+Across all addresses together, failed attempts are also limited, to a few each minute. When many addresses fail at
+once, the others wait too, except an address that signed in successfully in the last 7 days, which only its own
+failures hold.
+
 If everyone gets this message behind a reverse proxy, the instance sees every client with the proxy's address: give
 it in `MOONIE_REDIRECT_TRUSTED_PROXIES`, see [Behind a reverse proxy](getting-started.md#behind-proxy).
 

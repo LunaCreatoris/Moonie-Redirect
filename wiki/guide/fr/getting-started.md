@@ -71,12 +71,16 @@ Le conteneur y répond à l'adresse `moonie-redirect:8080`. L'adresse des liens 
 
 Le proxy transmet les requêtes telles quelles : l'application n'écrit jamais ses liens à partir de la requête.
 
-Donnez en revanche l'adresse du proxy dans `MOONIE_REDIRECT_TRUSTED_PROXIES`, dans `.env` : une adresse ou un réseau,
-ou plusieurs séparés par des virgules. Pour un proxy dans Docker, c'est le sous-réseau de son réseau, que donne
-`docker network inspect proxy`. Le frein de connexion lit alors l'adresse du client dans l'en-tête `X-Forwarded-For`
+Donnez en revanche l'adresse propre du proxy dans `MOONIE_REDIRECT_TRUSTED_PROXIES`, dans `.env` : `compose.proxy.yml`
+s'arrête sans elle. Plusieurs adresses se séparent par des virgules. Pour un proxy dans Docker, donnez-lui une adresse
+fixe sur le réseau du proxy (`ipv4_address` dans son propre fichier compose, sur un réseau créé avec un sous-réseau)
+et indiquez cette adresse, pas tout le réseau : tout autre conteneur de ce réseau pourrait sinon écrire l'en-tête et se
+faire passer pour n'importe quel client. Le journal de l'instance avertit, au démarrage, d'une entrée plus large
+qu'une adresse. Le frein de connexion lit alors l'adresse du client dans l'en-tête `X-Forwarded-For`
 que ce proxy ajoute, et retient chaque client à part. Sans elle, tous les clients ont l'adresse du proxy : un client
 qui se trompe de mot de passe retient la connexion de tous. L'en-tête n'est jamais lu d'un client qui n'est pas un
-proxy de confiance, et ce qu'un client y écrit lui-même est ignoré. Voir
+proxy de confiance, et ce qu'un client y écrit lui-même est ignoré. La première fois que l'en-tête vient d'une adresse
+qui n'est pas de confiance, le journal le dit. Voir
 [Trop de tentatives](troubleshooting.md#too-many-attempts).
 
 ## L'adresse des liens {#public-url}
@@ -146,8 +150,11 @@ just store-key-rotate
 
 La recette tire une nouvelle clé dans `secrets/store_key.new`, arrête l'instance, chiffre de nouveau le jeton
 Cloudflare et le secret du webhook avec elle, en une seule transaction, la met à la place de `secrets/store_key`, garde
-l'ancienne dans `secrets/store_key.old`, puis relance l'instance. Si elle est interrompue, relancez-la : elle reprend
-avec la même nouvelle clé. Sauvegardez la nouvelle clé, puis supprimez `store_key.old`.
+l'ancienne dans `secrets/store_key.old`, puis relance l'instance. Si `store_key.old` existe déjà, d'un changement
+précédent, l'ancienne clé va dans `store_key.old.1`, puis `.2`, et ainsi de suite : aucune clé n'est jamais écrasée. Si
+elle est interrompue, relancez-la : elle reprend avec la même nouvelle clé. Sauvegardez la nouvelle clé. Gardez chaque
+fichier `store_key.old` à part tant que vous gardez des sauvegardes faites avant ce changement, qui en ont besoin. La
+recette utilise l'image que lance Docker Compose.
 
 ## Lancer {#start}
 

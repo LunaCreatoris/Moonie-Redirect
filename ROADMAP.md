@@ -21,8 +21,8 @@ is planned. Each one comes back only when a real need asks for it.
   9's login is a server page, so the typed text of an expired session is lost (sessions last 12 hours).
 - **QR code too long for its link**: 7.0.1 said so under the preview. With a very long public base URL, 9's preview and
   file answer `500` rather than a field error.
-- **Login lockout**: the brake is per client address and doubles up to 60 seconds (D37); there is no lockout of an
-  address, and no limit across addresses (a client with many addresses gets one try per address and wait).
+- **Login lockout**: the brake is per client address and doubles up to 60 seconds (D37), under one budget across every
+  address (D40); there is no lockout of an address, and no second tier per IPv6 `/48`.
 - **Webhook delivery log page**: 7.0.1 showed the last delivery only, and so does 9.2 (plus how many events wait). A
   page listing the outbox's rows, with a resend, would come back here.
 - **Import of 7.0.1's keys and webhook**: 7.0.1 kept its API keys and its webhook in its encrypted store; `import-v7`
@@ -31,3 +31,10 @@ is planned. Each one comes back only when a real need asks for it.
   routed to plugins and incoming `/api/{plugin}/{action}` calls: 9.2 sends the three link events only.
 - **Keys made by keys**: 7.0.1's child keys (`parent`, `revoke_children`); 9.2's keys are made by the admin session
   only.
+- **Image provenance and digest pinning**: `compose.yml` names the published image by its version tag, which the
+  release never pushes twice but a token with `packages:write` could; `latest` moves on any `vX.Y.Z` tag on `main`,
+  an older line's patch included; the release builds with `--provenance=false --sbom=false`, so there is no signed
+  attestation to check. Pinning `compose.yml` by digest would need the digest written after the build (a second
+  commit per release), and attestations (`actions/attest-build-provenance`, or cosign) need `id-token: write` and
+  `attestations: write` on the release job plus a check on the deploying side. Left out for now: one owner, one
+  registry, and the release's tag checks; it comes back if the image is consumed by others or deployed unattended.

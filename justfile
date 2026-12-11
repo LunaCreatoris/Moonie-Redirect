@@ -2,9 +2,11 @@
 
 python_image := "python:3.13.18-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"
 image := "moonie-redirect:local"
-# What the store key recipes run on: the image compose built (MOONIE_REDIRECT_IMAGE, as in .env), the secrets folder
-# (MOONIE_REDIRECT_SECRETS_DIR, else ./secrets) and the data volume compose made
-app_image := env("MOONIE_REDIRECT_IMAGE", image)
+# What the store key recipes run on: the secrets folder (MOONIE_REDIRECT_SECRETS_DIR, else ./secrets), the data volume
+# compose made, and the image compose runs, as compose itself resolves it from MOONIE_REDIRECT_IMAGE (the shell's, else
+# .env's) and compose.yml's default (D42). A recipe line that starts with with_compose_image has it in "$image", and
+# stops when compose resolves none; the public address only stands in when neither the shell nor .env gives one
+with_compose_image := 'set -- $(MOONIE_REDIRECT_PUBLIC_BASE_URL="${MOONIE_REDIRECT_PUBLIC_BASE_URL:-http://image.invalid}" docker compose config --images moonie); image="${1:-}"; [ -n "$image" ] || { echo "error: docker compose resolves no image for the moonie service: nothing was run" >&2; exit 1; };'
 secrets_dir := env("MOONIE_REDIRECT_SECRETS_DIR", justfile_directory() / "secrets")
 data_volume := "moonie-redirect_data"
 in_python := "docker run --rm -v \"" + justfile_directory() + "\":/src -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 " + python_image + " sh -c"
@@ -50,10 +52,11 @@ format:
 guide-check:
     @docker run --rm -v "{{justfile_directory()}}":/src:ro {{private_words_mount}} -w /src -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PYTHONDONTWRITEBYTECODE=1 {{python_image}} sh -c "pip install -q {{markdown_pin}} && python tools/guide_check.py wiki/guide --repo Moonie-Redirect {{private_words_option}}"
 
-# Check that both modes deploy with plain Docker Compose, from the defaults of .env.example: LAN mode (compose.yml) with only the public address, publishing 8080; proxy mode (compose.proxy.yml over it) with the proxy's host too, publishing nothing
+# Check that both modes deploy with plain Docker Compose, from the defaults of .env.example: LAN mode (compose.yml) with only the public address, publishing 8080; proxy mode (compose.proxy.yml over it) with the proxy's host and its trusted address too, publishing nothing, and refused without that address
 compose-check:
     docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=http://192.0.2.10:8080 {{compose_image}} sh -c 'docker compose --env-file .env.example config --quiet && docker compose --env-file .env.example config | grep -q "published: \"8080\""'
-    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test {{compose_image}} sh -c 'docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet && ! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config | grep -q "published:"'
+    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test -e MOONIE_REDIRECT_TRUSTED_PROXIES=198.51.100.7 {{compose_image}} sh -c 'docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet && ! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config | grep -q "published:"'
+    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test -e MOONIE_REDIRECT_HOST=redirect.example.test {{compose_image}} sh -c '! docker compose --env-file .env.example -f compose.yml -f compose.proxy.yml config --quiet 2>/dev/null'
 
 # Run the tests of the front's logic (static/ui) under Node
 test-js:
@@ -108,16 +111,16 @@ lock:
 store-key:
     @{{in_python}} "python -c 'import secrets; print(secrets.token_hex(32))'"
 
-# Move the store.key the app drew in the data volume of an older install to the store_key secret file, then out of the volume (D38): just store-key-migrate [secrets folder] [volume]
+# Move the store.key the app drew in the data volume of an older install to the store_key secret file, then out of the volume, in the image compose runs (D38, D42): just store-key-migrate [secrets folder] [volume]
 store-key-migrate dir=secrets_dir volume=data_volume:
-    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" --mount "type=volume,source={{volume}},target=/data" {{app_image}} python app.py store-key-migrate /keys/store_key
+    {{with_compose_image}} docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" --mount "type=volume,source={{volume}},target=/data" "$image" python app.py store-key-migrate /keys/store_key
 
-# Seal the stored secrets again under a new store key, the stack stopped meanwhile; the key before it stays as store_key.old (D38): just store-key-rotate [secrets folder]
+# Seal the stored secrets again under a new store key, the stack stopped meanwhile; the key before it is kept as store_key.old, or store_key.old.N when that one exists (D38, D42): just store-key-rotate [secrets folder]
 store-key-rotate dir=secrets_dir:
-    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" {{app_image}} python app.py store-key-new /keys
+    {{with_compose_image}} docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" "$image" python app.py store-key-new /keys
     docker compose stop moonie
     docker compose run --rm --no-deps -v "{{absolute_path(dir)}}/store_key.new:/run/new_store_key:ro" moonie python app.py store-key-rotate /run/new_store_key
-    docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" {{app_image}} python app.py store-key-swap /keys
+    {{with_compose_image}} docker run --rm --user 0 --network none --mount "type=bind,source={{absolute_path(dir)}},target=/keys" "$image" python app.py store-key-swap /keys
     docker compose start moonie
 
 # In the running stack, drop the password set in Settings and end every session: the password file counts again

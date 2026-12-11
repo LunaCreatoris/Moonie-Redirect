@@ -191,6 +191,10 @@ MAX_LOGGED = 300
 # address is answered 429 at once; each further failure doubles the wait, up to LOGIN_BRAKE_MAX. An address quiet for
 # LOGIN_BRAKE_FORGET seconds starts again from the first step, and the brake keeps LOGIN_BRAKE_ADDRESSES at most
 LOGIN_BRAKE, LOGIN_BRAKE_MAX, LOGIN_BRAKE_FORGET, LOGIN_BRAKE_ADDRESSES = 1.0, 60.0, 900.0, 4096
+# Across every address (D40): LOGIN_BRAKE_BUDGET failures at once, then LOGIN_BRAKE_BUDGET_PER_MINUTE more a minute,
+# 600 an hour at most whatever the number of addresses; an address that signed in within LOGIN_BRAKE_KNOWN_FOR seconds
+# is not held by a spent budget
+LOGIN_BRAKE_BUDGET, LOGIN_BRAKE_BUDGET_PER_MINUTE, LOGIN_BRAKE_KNOWN_FOR = 20, 10.0, 7 * 86400.0
 # What the 7.0.1 server left unquoted in a Location besides letters, digits and `_.-~`: a target is stored in this form,
 # so the Location sent is the stored target, byte for byte, as 7.0.1 sent it
 LOCATION_SAFE = ":/%#?=@[]!$&'()*+,;"
@@ -3741,17 +3745,31 @@ def draw_new_store_key(folder: Path) -> bool:
     return write_key_file(folder / "store_key.new", secrets.token_hex(32), like=current)
 
 
-def swap_store_key(folder: Path) -> bool:
-    """`store-key-swap`: once the rows are resealed, `store_key.new` becomes `store_key` and the key before it
-    `store_key.old`. False when there is no new key to put in place."""
+def swap_store_key(folder: Path) -> "tuple[bool, Path | None]":
+    """`store-key-swap` (D42): once the rows are resealed, `store_key.new` becomes `store_key`, and the key before it is
+    kept under the first free name of `store_key.old`, `store_key.old.1`, ...: an older key, which backups taken before
+    an earlier rotation need, is never overwritten. The key before it is linked there first and `store_key.new` then
+    replaces `store_key` in one step, so `store_key` is never missing; a run again after a cut finds the key already
+    kept and finishes. (False, None) when there is no new key to put in place, else (True, where the key before it is
+    kept, None when there was none)."""
     new, current = folder / "store_key.new", folder / "store_key"
     if not new.exists():
-        return False
+        return False, None
     read_key_text(new, str(new))
+    kept = None
     if current.exists():
-        os.replace(current, folder / "store_key.old")
+        held = current.read_bytes()
+        for n in range(10_000):
+            kept = folder / ("store_key.old" if n == 0 else f"store_key.old.{n}")
+            if not kept.exists():
+                os.link(current, kept)
+                break
+            if kept.read_bytes() == held:
+                break
+        else:
+            raise SystemExit(f"too many store_key.old files in {folder}: move the ones no backup needs away")
     os.replace(new, current)
-    return True
+    return True, kept
 
 
 def hash_password(password: str) -> str:
@@ -3792,11 +3810,17 @@ def check_new_password(value: object) -> str:
 
 
 class LoginBrake:
-    """The login brake (D37), shared by the login and every check of the password in the settings, kept per client
+    """The login brake (D37, D40), shared by the login and every check of the password in the settings, kept per client
     address (`brake_key`). `claim` is the right to try now, or None while the address is held; it counts the attempt
     as a failure at once, so concurrent attempts from one address get one try per wait. A success gives the claim back
-    with `release`, which forgets the address. Entries are ordered by last attempt: a quiet address is dropped after
-    `forget` seconds, and past `size` addresses the oldest goes, so a flood of addresses cannot grow it."""
+    with `release`, which forgets the address. Entries are ordered by last attempt, and a quiet address is dropped after
+    `forget` seconds. Past `size` addresses, only an entry past its wait after a single failure makes room: one still
+    held or that failed again is never dropped, and with none to drop a new address goes under one shared overflow
+    entry, so cycling addresses cannot reset their counts. Across every address, failures draw on one budget of
+    `budget` that refills `per_minute`; once it is spent, only an address that signed in within `known_for` seconds
+    may try, under its own brake."""
+
+    OVERFLOW = "overflow"
 
     def __init__(
         self,
@@ -3804,10 +3828,17 @@ class LoginBrake:
         most: float = LOGIN_BRAKE_MAX,
         forget: float = LOGIN_BRAKE_FORGET,
         size: int = LOGIN_BRAKE_ADDRESSES,
+        budget: int = LOGIN_BRAKE_BUDGET,
+        per_minute: float = LOGIN_BRAKE_BUDGET_PER_MINUTE,
+        known_for: float = LOGIN_BRAKE_KNOWN_FOR,
     ) -> None:
         self.first, self.most, self.forget, self.size = first, most, forget, size
-        # address -> [failures, held until, last attempt]
+        self.budget, self.rate, self.known_for = budget, per_minute / 60.0, known_for
+        # address -> [failures, held until, last attempt, drew on the budget]
         self._entries: OrderedDict[str, list] = OrderedDict()
+        # address -> when it last signed in, the most recent last, at most `size` of them
+        self._known: OrderedDict[str, float] = OrderedDict()
+        self._tokens, self._filled = float(budget), time.monotonic()
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
@@ -3823,36 +3854,88 @@ class LoginBrake:
                 break
             self._entries.popitem(last=False)
 
+    def _refill(self, moment: float) -> None:
+        self._tokens = min(float(self.budget), self._tokens + max(0.0, moment - self._filled) * self.rate)
+        self._filled = moment
+
+    def _is_known(self, address: str, moment: float) -> bool:
+        since = self._known.get(address)
+        return since is not None and moment - since < self.known_for
+
+    def _slot(self, address: str, moment: float) -> tuple[str, str | None]:
+        """Where `address` counts: its own entry, a new one (with the entry it replaces when the brake is full), or the
+        shared overflow entry when every entry is still held or failed more than once."""
+        if address in self._entries:
+            return address, None
+        if len(self._entries) - (self.OVERFLOW in self._entries) < self.size:
+            return address, None
+        for key, (failures, held_until, _, _) in self._entries.items():
+            if key != self.OVERFLOW and failures <= 1 and moment >= held_until:
+                return address, key
+        return self.OVERFLOW, None
+
+    def _held_until(self, address: str, moment: float) -> float:
+        """When `address` may try again: its entry's wait (the overflow entry's when it has none), and the budget's when
+        it is spent and the address is not known."""
+        entry = self._entries.get(self._slot(address, moment)[0])
+        until = entry[1] if entry is not None else moment
+        if not self._is_known(address, moment) and self._tokens < 1:
+            until = max(until, moment + (1 - self._tokens) / self.rate if self.rate > 0 else moment + self.most)
+        return until
+
     def claim(self, address: str) -> float | None:
         with self._lock:
             moment = time.monotonic()
             self._drop_forgotten(moment)
-            entry = self._entries.get(address)
+            self._refill(moment)
+            key, replaced = self._slot(address, moment)
+            entry = self._entries.get(key)
             if entry is not None and moment < entry[1]:
                 return None
+            drew = not self._is_known(address, moment)
+            if drew:
+                if self._tokens < 1:
+                    return None
+                self._tokens -= 1
+            if replaced is not None:
+                del self._entries[replaced]
             failures = (entry[0] if entry is not None else 0) + 1
-            self._entries[address] = [failures, moment + self.delay(failures), moment]
-            self._entries.move_to_end(address)
-            while len(self._entries) > self.size:
-                self._entries.popitem(last=False)
+            self._entries[key] = [failures, moment + self.delay(failures), moment, drew]
+            self._entries.move_to_end(key)
             return moment
 
     def release(self, address: str, claim: float) -> None:
+        """A success: the claim's failure goes back to the budget, and the address is known for a while. Its own
+        entry is forgotten; the overflow entry others share is left as it is."""
         with self._lock:
             entry = self._entries.get(address)
-            if entry is not None and entry[2] == claim:
+            if entry is None or entry[2] != claim:
+                entry = self._entries.get(self.OVERFLOW)
+                if entry is None or entry[2] != claim:
+                    return
+            elif address != self.OVERFLOW:
                 del self._entries[address]
+            if entry[3]:
+                entry[3] = False
+                self._tokens = min(float(self.budget), self._tokens + 1)
+            self._known[address] = time.monotonic()
+            self._known.move_to_end(address)
+            while len(self._known) > self.size:
+                self._known.popitem(last=False)
 
     def retry_after(self, address: str) -> int:
         """Whole seconds until `address` may try again, at least 1."""
         with self._lock:
-            entry = self._entries.get(address)
-            left = 0.0 if entry is None else entry[1] - time.monotonic()
+            moment = time.monotonic()
+            self._refill(moment)
+            left = self._held_until(address, moment) - moment
         return max(1, math.ceil(left))
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
+            self._known.clear()
+            self._tokens, self._filled = float(self.budget), time.monotonic()
 
 
 # One brake for the process, whatever the number of apps in it
@@ -3889,27 +3972,46 @@ def trusted_proxies(value: str | None) -> "tuple[ipaddress.IPv4Network | ipaddre
     return tuple(networks)
 
 
+def forwarded_ip(text: str) -> "ipaddress.IPv4Address | ipaddress.IPv6Address | None":
+    """The address of one X-Forwarded-For hop or of the connection (D41): bare, or with a port as `192.0.2.1:443` or
+    `[2001:db8::1]:443`, an IPv4-mapped IPv6 one read as IPv4. None when it is not an address."""
+    text = text.strip()
+    port = ""
+    if text.startswith("["):
+        text, _, port = text[1:].partition("]")
+        if port and not port.startswith(":"):
+            return None
+        port = port[1:]
+    elif text.count(":") == 1:
+        text, port = text.split(":")
+    if port and not (port.isascii() and port.isdigit() and int(port) <= 65535):
+        return None
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def is_trusted_proxy(text: str, trusted: tuple) -> bool:
+    """Whether `text`, a connection's address or a hop, is one of the trusted proxies."""
+    ip = forwarded_ip(text)
+    return ip is not None and any(ip.version == net.version and ip in net for net in trusted)
+
+
 def client_address(remote: str | None, forwarded: list[str], trusted: tuple) -> str:
     """The client's address: the connection's, unless it is a trusted proxy. Then X-Forwarded-For is read from the
     right, each hop a trusted proxy wrote, until an address that is not a trusted proxy: that one is the client. What
     the client wrote itself sits left of it and is never read. A malformed hop stops at the last trusted address."""
     address = remote or ""
-    hops = [hop.strip() for header in forwarded for hop in header.split(",")]
-
-    def is_trusted(text: str) -> bool:
-        try:
-            ip = ipaddress.ip_address(text)
-        except ValueError:
-            return False
-        return any(ip.version == net.version and ip in net for net in trusted)
-
-    while hops and is_trusted(address):
-        hop = hops.pop()
-        try:
-            ipaddress.ip_address(hop)
-        except ValueError:
+    hops = [hop for header in forwarded for hop in header.split(",")]
+    while hops and is_trusted_proxy(address, trusted):
+        ip = forwarded_ip(hops.pop())
+        if ip is None:
             break
-        address = hop
+        address = str(ip)
     return address
 
 
@@ -4685,6 +4787,15 @@ def create_app(
         secret_key = hmac.new(session_key(store.path.parent), hashed, hashlib.sha256).hexdigest()
     base = public_base(env)
     trusted = trusted_proxies(env.get("MOONIE_REDIRECT_TRUSTED_PROXIES"))
+    for network in trusted:
+        if network.prefixlen < network.max_prefixlen:
+            # Every address of it may then write X-Forwarded-For: another container on the proxy's network, too (D41)
+            log.warning(
+                "MOONIE_REDIRECT_TRUSTED_PROXIES: %s is wider than one host; name the reverse proxy's own fixed"
+                " address",
+                network,
+            )
+    untrusted_forward_said = threading.Event()
     app.config.update(
         SECRET_KEY=secret_key,
         MAX_CONTENT_LENGTH=1 << 20,
@@ -4880,6 +4991,16 @@ def create_app(
 
     @app.before_request
     def guard() -> Response | None:
+        if not untrusted_forward_said.is_set() and request.headers.get("X-Forwarded-For") is not None:
+            peer = request.remote_addr or ""
+            if not is_trusted_proxy(peer, trusted):
+                untrusted_forward_said.set()
+                # Said once: behind a proxy that is not named, every client shares its address at the login brake
+                log.warning(
+                    "X-Forwarded-For from %s, which MOONIE_REDIRECT_TRUSTED_PROXIES does not name: the login brake"
+                    " counts every client behind it as one. Behind a reverse proxy, set it to the proxy's own address",
+                    peer[:MAX_LOGGED],
+                )
         path = request.path
         if path.startswith("/api/"):
             return api_guard()
@@ -5620,10 +5741,17 @@ def store_key_command(command: str, args: list[str]) -> int:
             f"resealed {counts['resealed']}, already under the new key {counts['already']},"
             f" unreadable and left as they were {counts['unreadable']}"
         )
-    elif swap_store_key(path):
-        print(f"the new key is {path / 'store_key'}; the one before it is {path / 'store_key.old'}")
     else:
-        print(f"no {path / 'store_key.new'}: nothing to swap")
+        swapped, kept = swap_store_key(path)
+        if not swapped:
+            print(f"no {path / 'store_key.new'}: nothing to swap")
+        elif kept is None:
+            print(f"the new key is {path / 'store_key'}")
+        else:
+            print(
+                f"the new key is {path / 'store_key'}; the one before it is kept as {kept}. Back the new key up, and"
+                " keep each store_key.old* apart for as long as the older backups sealed with it are kept"
+            )
     return 0
 
 
