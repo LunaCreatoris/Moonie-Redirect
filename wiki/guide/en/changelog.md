@@ -120,7 +120,7 @@ Version 9.0.0 was not released on its own: its changes shipped with 9.1.0 and ar
 
 ### Breaking {#v9-1-0-breaking}
 
-- The admin interface needs JavaScript in the browser.
+- The admin interface needs JavaScript in the browser: turn it on in the browser you use for the admin.
 - The admin pages of 8.x that scripts could call (`/admin/<section>/new`, `/admin/<section>/<id>`,
   `/admin/qrcodes/<id>.svg`) are gone: scripts use the API under `/api` instead.
 
@@ -188,7 +188,8 @@ Version 9.0.0 was not released on its own: its changes shipped with 9.1.0 and ar
 
 - English is the default language. To keep French, set `MOONIE_DEFAULT_LANG=fr`.
 - Scripts that install plugins through the API get two new answers: 422 when the confirmation is out of date and 409
-  when the plugin was withdrawn.
+  when the plugin was withdrawn. Make them handle both: on 422, preview the install again and confirm the new preview;
+  on 409, that version can no longer be installed.
 
 ### Fixed {#v7-0-1-fixed}
 
@@ -201,8 +202,9 @@ Version 9.0.0 was not released on its own: its changes shipped with 9.1.0 and ar
 - The secret key moves from `.env` to a `secret-key` folder only the administrator can read. Set
   `MOONIE_ALLOWED_HOSTS`, take the new compose file (it refuses an older image), run `just secret-key-store`, check
   the key's identifier, then remove `MOONIE_SECRET_KEY` from `.env`.
-- A host name not listed in `MOONIE_ALLOWED_HOSTS` gets an empty answer (421).
-- Plugins are only updated by hand.
+- A host name not listed in `MOONIE_ALLOWED_HOSTS` gets an empty answer (421): list in `MOONIE_ALLOWED_HOSTS`, in
+  `.env`, every name the instance is reached by, the reverse proxy's included, then run `just up` again.
+- Plugins are only updated by hand: update them from the Plugins page of the admin, which marks the ones available.
 - Creating an API key from a session asks for the password again, and no first API key is printed on start: create
   one with `just key-create`.
 
