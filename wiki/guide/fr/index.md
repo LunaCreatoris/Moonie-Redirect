@@ -50,6 +50,7 @@ n'atteigne l'instance. C'est facultatif. Voir [Cloudflare](cloudflare.md).
 - [Les réglages](settings.md) : la sécurité, le webhook, les clés d'API et l'onglet Cloudflare.
 - [Mettre à jour](upgrading.md) : passer à une nouvelle version, reprendre les liens d'une installation antérieure, revenir en arrière.
 - [Dépannage](troubleshooting.md) : les problèmes courants et leur solution.
+- [Journal des versions](changelog.md) : ce que chaque version a changé, et que faire quand l'une d'elles casse quelque chose.
 
 ## La référence technique {#reference}
 

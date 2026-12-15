@@ -25,12 +25,13 @@ Every step, the reverse proxy and Portainer included, is in [Deploying](#deployi
 
 ## History
 
-Versions before 8 were an earlier, unpublished app built on a plugin framework, whose last release was 7.0.1.
+Versions 3.0.0 to 7.0.1 were private releases, never public, of an earlier app built on a plugin framework.
 Version 8 rewrote it as this plain standalone app, with no framework under it, keeping its public paths, its table and
 its codes, so links and QR codes printed with 7.0.1 keep working once its rows are imported. Version 9 brought back
 its admin pages, 9.1 its Cloudflare plugin, 9.2 its settings, 9.3 moved the Cloudflare page under Settings, and 9.4
 made the LAN's IP, with no reverse proxy, the default deployment. Version 10 requires the store key file and brakes
-failed sign-ins per client address. The `import-v7` command and the upgrade and rollback
+failed sign-ins per client address. What each version changed is in the guide's
+[changelog](wiki/guide/en/changelog.md). The `import-v7` command and the upgrade and rollback
 notes below only matter to those earlier installs; a new install can skip them. Files ported from 7.0.1 name their source on their first line.
 
 ## What it does

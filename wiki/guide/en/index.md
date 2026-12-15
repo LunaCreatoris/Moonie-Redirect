@@ -50,6 +50,7 @@ is optional. See [Cloudflare](cloudflare.md).
 - [Settings](settings.md): security, the webhook, API keys and the Cloudflare tab.
 - [Upgrading](upgrading.md): move to a new version, bring over the links of an earlier install, roll back.
 - [Troubleshooting](troubleshooting.md): common problems and their fix.
+- [Changelog](changelog.md): what each version changed, and what to do when one breaks something.
 
 ## The technical reference {#reference}
 
