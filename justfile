@@ -87,8 +87,13 @@ lint-workflows:
     docker run --rm -v "{{justfile_directory()}}":/repo:ro -w /repo {{actionlint_image}}
     docker run --rm -v "{{justfile_directory()}}":/repo:ro -w /repo --entrypoint sh {{actionlint_image}} -c "shellcheck .github/scripts/*.sh"
 
-# The merge gate, the same on a workstation and on GitHub Actions (D39): lint, the workflows, check the guide, its screenshots and compose.yml, test the app and the front, check the goldens
-ci: lint lint-workflows guide-check guide-images-check compose-check test test-js goldens-check
+# Check the guide's changelog pages against the git tags (tags read on the host, check run in the Python image)
+changelog-check:
+    @git --version > /dev/null 2>&1 || { echo "changelog-check: git is needed to read the tags" >&2; exit 1; }
+    docker run --rm -v "{{justfile_directory()}}":/src:ro -w /src -e PYTHONDONTWRITEBYTECODE=1 -e CHANGELOG_TAGS="$(git tag --list)" {{python_image}} python tools/changelog_check.py
+
+# The merge gate, the same on a workstation and on GitHub Actions (D39): lint, the workflows, check the guide, its changelog against the tags, its screenshots and compose.yml, test the app and the front, check the goldens
+ci: lint lint-workflows guide-check changelog-check guide-images-check compose-check test test-js goldens-check
 
 # Build the image
 build:
