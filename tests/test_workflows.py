@@ -48,10 +48,25 @@ def test_ci_runs_just_ci_on_arm64_linux():
     assert [step["run"] for step in job["steps"] if "run" in step] == ["just ci"]
 
 
-def test_ci_checks_out_the_tags_the_changelog_check_reads():
-    checkout = next(step for step in load("ci.yml")["jobs"]["ci"]["steps"] if "checkout" in step.get("uses", ""))
-    assert checkout["with"]["fetch-depth"] == 0
+def jobs_running_just_ci() -> list[tuple[str, str, dict]]:
+    return [
+        (path.name, name, job)
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for name, job in (load(path.name).get("jobs") or {}).items()
+        if any(re.search(r"(^|\s|;|&&)just ci(\s|$)", step.get("run", "")) for step in job.get("steps", []))
+    ]
+
+
+def test_every_job_running_just_ci_checks_out_the_tags_the_changelog_check_reads():
     assert re.search(r"^ci: .*\bchangelog-check\b", JUSTFILE, re.MULTILINE)
+    found = jobs_running_just_ci()
+    assert found, "no workflow job runs just ci"
+    for file, name, job in found:
+        checkouts = [step for step in job["steps"] if "actions/checkout@" in step.get("uses", "")]
+        assert checkouts, f"{file}: job {name} runs just ci without a checkout"
+        assert all((step.get("with") or {}).get("fetch-depth") == 0 for step in checkouts), (
+            f"{file}: job {name} runs just ci on a shallow checkout, without the tags changelog-check reads"
+        )
 
 
 def test_the_release_job_permissions_are_the_least_each_needs():
