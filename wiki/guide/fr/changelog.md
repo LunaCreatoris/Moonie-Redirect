@@ -94,9 +94,11 @@ pour reprendre les liens d'une installation 7.0.1, voir
 
 ### Changements incompatibles {#v9-2-0-breaking}
 
-- `compose.yml` attend un secret `store_key`, qui scelle les secrets réglés dans les réglages. Créez-le avant de lancer
-  cette version, comme dans [Les secrets](getting-started.md#secrets) et
-  [Depuis une installation antérieure](upgrading.md#earlier-install).
+- Les secrets réglés dans les réglages sont scellés par une clé de stockage, que `compose.yml` lit dans un secret
+  `store_key`. Créez ce secret avant de lancer cette version, comme dans [Les secrets](getting-started.md#secrets) et
+  [Depuis une installation antérieure](upgrading.md#earlier-install). Sans les lignes `store_key` de `compose.yml`,
+  l'application tire la clé dans le volume de données, sous le nom `store.key`, et une sauvegarde de ce volume contient
+  alors les secrets et leur clé.
 - Revenir à la 9.1 ignore tout ce qui a été réglé dans les réglages : connectez-vous alors avec le fichier de mot de
   passe, comme dans [Revenir en arrière](upgrading.md#rollback).
 

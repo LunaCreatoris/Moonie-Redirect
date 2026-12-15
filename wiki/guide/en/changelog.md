@@ -86,9 +86,10 @@ were never public. Version 8.0.0 rewrote it as this standalone app: to bring the
 
 ### Breaking {#v9-2-0-breaking}
 
-- `compose.yml` expects a `store_key` secret, which seals the secrets set in Settings. Create it before you start
-  this version, as in [The secrets](getting-started.md#secrets) and
-  [From an earlier install](upgrading.md#earlier-install).
+- The secrets set in Settings are sealed with a store key, which `compose.yml` reads from a `store_key` secret.
+  Create that secret before you start this version, as in [The secrets](getting-started.md#secrets) and
+  [From an earlier install](upgrading.md#earlier-install). Without the `store_key` lines of `compose.yml`, the app
+  draws the key as `store.key` in the data volume, and a backup of that volume then holds the secrets and their key.
 - Rolling back to 9.1 ignores everything set in Settings: sign in there with the password file, as in
   [Roll back](upgrading.md#rollback).
 
