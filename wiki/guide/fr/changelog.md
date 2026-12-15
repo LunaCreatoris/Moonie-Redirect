@@ -128,7 +128,8 @@ La version 9.0.0 n'a pas été publiée seule : ses changements sont arrivés av
 
 ### Changements incompatibles {#v9-1-0-breaking}
 
-- L'interface d'administration a besoin de JavaScript dans le navigateur.
+- L'interface d'administration a besoin de JavaScript dans le navigateur : activez-le dans le navigateur qui vous
+  sert pour l'administration.
 - Les pages d'administration de la 8.x que des scripts pouvaient appeler (`/admin/<section>/new`,
   `/admin/<section>/<id>`, `/admin/qrcodes/<id>.svg`) disparaissent : les scripts passent par l'API sous `/api`.
 
@@ -198,7 +199,8 @@ La version 9.0.0 n'a pas été publiée seule : ses changements sont arrivés av
 
 - L'anglais est la langue par défaut. Pour garder le français, réglez `MOONIE_DEFAULT_LANG=fr`.
 - Les scripts qui installent des plugins par l'API reçoivent deux nouvelles réponses : 422 quand la confirmation n'est
-  plus à jour et 409 quand le plugin a été retiré.
+  plus à jour et 409 quand le plugin a été retiré. Faites-leur traiter les deux : sur un 422, refaites l'aperçu de
+  l'installation et confirmez le nouvel aperçu ; sur un 409, cette version ne peut plus être installée.
 
 ### Corrections {#v7-0-1-fixed}
 
@@ -211,8 +213,10 @@ La version 9.0.0 n'a pas été publiée seule : ses changements sont arrivés av
 - La clé secrète passe de `.env` à un dossier `secret-key` que seul l'administrateur peut lire. Réglez
   `MOONIE_ALLOWED_HOSTS`, prenez le nouveau fichier compose (il refuse une image plus ancienne), lancez
   `just secret-key-store`, vérifiez l'identifiant de la clé, puis retirez `MOONIE_SECRET_KEY` de `.env`.
-- Un nom d'hôte absent de `MOONIE_ALLOWED_HOSTS` reçoit une réponse vide (421).
-- Les plugins ne se mettent plus à jour qu'à la main.
+- Un nom d'hôte absent de `MOONIE_ALLOWED_HOSTS` reçoit une réponse vide (421) : inscrivez dans `MOONIE_ALLOWED_HOSTS`,
+  dans `.env`, chaque nom par lequel on joint l'instance, celui du reverse proxy compris, puis relancez `just up`.
+- Les plugins ne se mettent plus à jour qu'à la main : mettez-les à jour depuis la page Plugins de l'administration,
+  qui signale ceux qui sont disponibles.
 - Créer une clé d'API depuis une session redemande le mot de passe, et aucune première clé d'API n'est affichée au
   démarrage : créez-en une avec `just key-create`.
 
