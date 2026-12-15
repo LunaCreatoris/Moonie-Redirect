@@ -27,7 +27,7 @@ SKIPPED_FOLDERS = {
     "secrets",
 }
 # Local files the repository ignores, which may name real hosts on purpose and are never published
-SKIPPED_FILES = {".env", "CHANGELOG.md", ".guide-check-private-words"}
+SKIPPED_FILES = {".env", ".guide-check-private-words"}
 SKIPPED_PREFIXES = (".smbdelete", "._")
 
 # Any address inside these is fine to show

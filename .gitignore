@@ -9,6 +9,5 @@ data/
 .DS_Store
 ._*
 .smbdelete*
-CHANGELOG.md
 .worktrees/
 .guide-check-private-words
