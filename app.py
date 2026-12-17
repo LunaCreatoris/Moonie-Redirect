@@ -4718,6 +4718,7 @@ UPDATE_TIMEOUT = 10.0  # seconds for the whole request, connection and answer
 UPDATE_MAX_BYTES = 1 << 20  # a release's JSON holds its notes and assets: far less than this
 UPDATE_EVERY = 24 * 3600  # seconds between two scheduled checks while the app runs
 UPDATE_POLL = 3600.0  # how often the thread asks itself whether a check is due
+UPDATE_BUSY_WAIT = 0.5  # seconds a check waits for one already running before it answers "failed"
 UPDATE_PAGE_MAX = 2048
 UPDATE_ASKED = "update_check_asked"  # "1" once the first-run question is answered, or closed
 UPDATE_ENABLED = "update_check_enabled"  # "1" or "0"
@@ -4785,24 +4786,61 @@ def update_due(asked: bool, enabled: bool, last: float | None, now: float, check
     return now < last or now - last >= UPDATE_EVERY
 
 
-def github_fetch(url: str, headers: dict, timeout: float, limit: int) -> tuple[int, bytes]:
-    """GET `url` with `headers` alone: a fresh session (no cookie kept), no proxy or credentials from the environment,
-    no redirect followed, at most `limit` bytes within `timeout` seconds. Raises what requests raises, or
-    UpdateFetchError."""
-    deadline = time.monotonic() + timeout
+def _github_read(url: str, headers: dict, timeout: float, limit: int, deadline: float) -> tuple[int, bytes]:
+    """The request itself, run by github_fetch's worker thread."""
     with requests.Session() as http:
         http.trust_env = False
         http.headers.clear()
         http.headers.update(headers)
         with http.get(url, timeout=timeout, allow_redirects=False, stream=True) as answer:
             body = bytearray()
-            for chunk in answer.iter_content(64 * 1024):
+            for chunk in answer.iter_content(1024):
                 body += chunk
                 if len(body) > limit:
                     raise UpdateFetchError("the answer is too large")
                 if time.monotonic() > deadline:
                     raise UpdateFetchError("the answer is too slow")
             return answer.status_code, bytes(body)
+
+
+# One request to GitHub at a time, held by its worker thread until the request really ends, abandoned or not
+update_fetch_slot = threading.Lock()
+
+
+def github_fetch(url: str, headers: dict, timeout: float, limit: int) -> tuple[int, bytes]:
+    """GET `url` with `headers` alone: a fresh session (no cookie kept), no proxy or credentials from the environment,
+    no redirect followed, at most `limit` bytes, all of it (connection, headers and body) within `timeout` seconds.
+    Raises what requests raises, or UpdateFetchError.
+
+    requests' timeout bounds each socket read, not the whole answer: a server that trickles a byte now and then would
+    hold the request for as long as it likes. So the request runs in a daemon worker thread, joined for `timeout`
+    seconds and abandoned past that (D43). An abandoned worker still holds the fetch slot, so at most one such thread
+    exists: a fetch that finds the slot taken fails at once instead of adding another."""
+    if not update_fetch_slot.acquire(blocking=False):
+        raise UpdateFetchError("an earlier request to GitHub is still running")
+    deadline = time.monotonic() + timeout
+    outcome: dict = {}
+
+    def run() -> None:
+        try:
+            outcome["answer"] = _github_read(url, headers, timeout, limit, deadline)
+        except BaseException as error:  # handed to the caller, if it still waits
+            outcome["error"] = error
+        finally:
+            update_fetch_slot.release()
+
+    try:
+        worker = threading.Thread(target=run, name="update-fetch", daemon=True)
+        worker.start()
+    except BaseException:
+        update_fetch_slot.release()
+        raise
+    worker.join(timeout)
+    if worker.is_alive():
+        raise UpdateFetchError("the answer is too slow")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["answer"]
 
 
 class UpdateCheck:
@@ -4866,8 +4904,13 @@ class UpdateCheck:
         return self.answer()
 
     def check(self) -> dict:
-        """One check, now, whatever the switch says. A failure is logged and changes nothing that was found."""
-        with self._lock:
+        """One check, now, whatever the switch says. A failure is logged and changes nothing that was found. While
+        another check runs, it waits UPDATE_BUSY_WAIT seconds at most, then answers "failed" and stores nothing: a
+        request thread never waits behind a slow one."""
+        if not self._lock.acquire(timeout=UPDATE_BUSY_WAIT):
+            log.warning("update check failed: another check is still running")
+            return dict(_FAILED)
+        try:
             try:
                 status, body = self.fetcher(UPDATE_API, self.headers, UPDATE_TIMEOUT, UPDATE_MAX_BYTES)
                 result = release_result(status, body, self.current)
@@ -4883,6 +4926,8 @@ class UpdateCheck:
             elif result["result"] == "latest":
                 self.store.drop_setting(UPDATE_FOUND)
             return result
+        finally:
+            self._lock.release()
 
     def due(self) -> bool:
         asked, enabled = self._flag(UPDATE_ASKED), self._flag(UPDATE_ENABLED)

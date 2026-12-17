@@ -4,14 +4,20 @@ the request to GitHub and the settings API. Every answer comes from a fake fetch
 # The fixtures of test_app.py are imported, and every test names them as its arguments
 # ruff: noqa: F811
 
+import itertools
 import json
 import logging
+import socket
+import threading
+import time
 
 import pytest
 from test_app import AUTH, PASSWORD, csrf_of, env, login  # noqa: F401
 
 import app
 
+# requests' own send, kept before conftest's guard replaces it for each test
+REAL_SEND = app.requests.adapters.HTTPAdapter.send
 RELEASES = "https://github.com/LunaCreatoris/Moonie-Redirect/releases/"
 LATEST_PAGE = RELEASES + "latest"
 
@@ -308,6 +314,21 @@ def test_a_failed_check_is_logged_and_says_failed(store, caplog, error):
     assert updates.tick() is False
 
 
+def test_a_check_already_running_makes_check_now_fail_at_once(store, caplog):
+    fetcher = Fetcher()
+    fetcher.release("v99.0.0")
+    updates = checker(store, fetcher)
+    with updates._lock:  # a check stuck on a slow answer
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="moonie-redirect"):
+            assert updates.check() == {"result": "failed", "version": None, "url": None}
+        assert time.monotonic() - started < 2.0
+    assert fetcher.calls == []
+    assert "update check failed" in caplog.text
+    # Nothing was stored: the next scheduled check still runs
+    assert updates.checked_this_run is False
+
+
 def test_the_thread_checks_once_started_and_stops(store):
     fetcher = Fetcher()
     fetcher.release("v10.0.0")
@@ -392,11 +413,111 @@ def test_the_fetcher_caps_the_answer(session):
 
 
 def test_the_fetcher_gives_up_past_its_time(session, monkeypatch):
-    ticks = iter([0.0, 4.0, 11.0, 20.0])
+    ticks = itertools.chain([0.0, 4.0, 11.0], itertools.repeat(20.0))
     monkeypatch.setattr(app.time, "monotonic", lambda: next(ticks))
     session.answer = FakeAnswer(200, [b"a", b"b", b"c"])
     with pytest.raises(app.UpdateFetchError):
         app.github_fetch(app.UPDATE_API, {}, 10.0, 100)
+
+
+# --- The real fetcher, against a real server that answers slowly -----------------------------------------------------
+
+
+class Trickler:
+    """A real HTTP server on 127.0.0.1, in a thread, that answers one byte every `pause` seconds: from the first byte
+    of its status line (`head=True`), or once the headers are sent whole."""
+
+    BODY = b'{"tag_name": "v99.0.0", "x": "aaaaaaaa"}'
+    ANSWER = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(BODY), BODY)
+
+    def __init__(self, pause: float, head: bool) -> None:
+        self.pause, self.head = pause, head
+        self.stopped = threading.Event()
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}/releases/latest"
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        try:
+            peer, _ = self.listener.accept()
+        except OSError:
+            return
+        with peer:
+            request = b""
+            while b"\r\n\r\n" not in request:
+                got = peer.recv(4096)
+                if not got:
+                    return
+                request += got
+            split = self.ANSWER.index(b"\r\n\r\n") + 4
+            slow = self.ANSWER if self.head else self.ANSWER[split:]
+            try:
+                if not self.head:
+                    peer.sendall(self.ANSWER[:split])
+                for byte in slow:
+                    if self.stopped.wait(self.pause):
+                        return
+                    peer.sendall(bytes([byte]))
+            except OSError:
+                return
+
+    def close(self) -> None:
+        self.stopped.set()
+        self.listener.close()
+        self.thread.join(5)
+
+
+@pytest.fixture
+def trickler(monkeypatch):
+    """Lets requests reach the loopback servers made here, and still nothing else (see conftest.no_real_network)."""
+    real_send = REAL_SEND
+    made: list[Trickler] = []
+
+    def loopback_only(self, request, *args, **kwargs):
+        if not request.url.startswith("http://127.0.0.1:"):
+            raise AssertionError(f"a test tried a real {request.method} to {request.url}")
+        return real_send(self, request, *args, **kwargs)
+
+    monkeypatch.setattr(app.requests.adapters.HTTPAdapter, "send", loopback_only)
+
+    def make(pause: float, head: bool) -> Trickler:
+        made.append(Trickler(pause, head))
+        return made[-1]
+
+    yield make
+    for server in made:
+        server.close()
+    # The abandoned request ends once its server is gone: wait for it, so that the next test may fetch
+    assert app.update_fetch_slot.acquire(timeout=10)
+    app.update_fetch_slot.release()
+
+
+@pytest.mark.parametrize("head", [True, False], ids=["slow-headers", "slow-body"])
+def test_the_fetcher_gives_up_at_its_deadline_on_a_slow_server(trickler, head):
+    server = trickler(pause=0.2, head=head)  # 8 s at least for the whole answer
+    started = time.monotonic()
+    with pytest.raises(app.UpdateFetchError):
+        app.github_fetch(server.url, {}, 1.0, 1000)
+    assert time.monotonic() - started < 1.0 + 0.5
+
+
+def test_a_second_fetch_does_not_wait_for_an_abandoned_one(trickler):
+    server = trickler(pause=0.2, head=True)
+    with pytest.raises(app.UpdateFetchError):
+        app.github_fetch(server.url, {}, 0.5, 1000)
+    # The first request is still running, abandoned: no second one piles up behind it
+    started = time.monotonic()
+    with pytest.raises(app.UpdateFetchError):
+        app.github_fetch(server.url, {}, 5.0, 1000)
+    assert time.monotonic() - started < 0.5
+
+
+def test_the_fetcher_reads_a_fast_server_whole(trickler):
+    server = trickler(pause=0.0, head=True)
+    status, answer = app.github_fetch(server.url, {}, 5.0, 1000)
+    assert status == 200
+    assert json.loads(answer)["tag_name"] == "v99.0.0"
 
 
 # --- The settings API -------------------------------------------------------------------------------------------------
