@@ -4706,6 +4706,218 @@ def _is_json(body: bytes) -> bool:
     return True
 
 
+# --- Update check (D43) ----------------------------------------------------------------------------------------------
+# Opt-in: nothing is asked of GitHub before the admin answers the first-run question, nor while the switch is off. The
+# request goes to one fixed address, names the version in its User-Agent and carries nothing else.
+
+UPDATE_REPO = "LunaCreatoris/Moonie-Redirect"
+UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+UPDATE_RELEASES = f"https://github.com/{UPDATE_REPO}/releases/"
+UPDATE_LATEST_PAGE = UPDATE_RELEASES + "latest"
+UPDATE_TIMEOUT = 10.0  # seconds for the whole request, connection and answer
+UPDATE_MAX_BYTES = 1 << 20  # a release's JSON holds its notes and assets: far less than this
+UPDATE_EVERY = 24 * 3600  # seconds between two scheduled checks while the app runs
+UPDATE_POLL = 3600.0  # how often the thread asks itself whether a check is due
+UPDATE_PAGE_MAX = 2048
+UPDATE_ASKED = "update_check_asked"  # "1" once the first-run question is answered, or closed
+UPDATE_ENABLED = "update_check_enabled"  # "1" or "0"
+UPDATE_LAST = "update_check_last"  # epoch seconds of the last check, failed or not
+UPDATE_FOUND = "update_check_found"  # {"version", "url"} of the newer release the last good check found
+_RELEASE_TAG = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})")
+_NOTHING = {"result": "latest", "version": None, "url": None}
+_FAILED = {"result": "failed", "version": None, "url": None}
+
+
+class UpdateFetchError(Exception):
+    """GitHub's answer could not be read whole: too large, or too slow."""
+
+
+def release_version(tag: object) -> tuple[int, int, int] | None:
+    """`vX.Y.Z` or `X.Y.Z` as three numbers, else None (a pre-release, a word, anything else)."""
+    if not isinstance(tag, str):
+        return None
+    found = _RELEASE_TAG.fullmatch(tag)
+    return None if found is None else (int(found[1]), int(found[2]), int(found[3]))
+
+
+def release_page(url: object) -> str:
+    """`url` when it is a page under this repository's releases on GitHub, else the latest release's page."""
+    if (
+        isinstance(url, str)
+        and len(url) <= UPDATE_PAGE_MAX
+        and url.startswith(UPDATE_RELEASES)
+        and _URL_CHARS.fullmatch(url)
+        and "/." not in url
+    ):
+        return url
+    return UPDATE_LATEST_PAGE
+
+
+def release_result(status: int, body: bytes, current: str) -> dict:
+    """What an answer of GitHub means against the running version `current`: an update, the latest (no newer release,
+    or none published: 404), or a failure (any other status, a body that is no release)."""
+    if status == 404:
+        return dict(_NOTHING)
+    if status != 200:
+        return dict(_FAILED)
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return dict(_FAILED)
+    if not isinstance(document, dict):
+        return dict(_FAILED)
+    found = release_version(document.get("tag_name"))
+    running = release_version(current)
+    if found is None or running is None:
+        return dict(_FAILED)
+    if found <= running:
+        return dict(_NOTHING)
+    return {"result": "update", "version": ".".join(map(str, found)), "url": release_page(document.get("html_url"))}
+
+
+def update_due(asked: bool, enabled: bool, last: float | None, now: float, checked_this_run: bool) -> bool:
+    """Whether a scheduled check runs now: never before the question is answered nor while off; then once at launch,
+    and at most once every UPDATE_EVERY seconds (a clock set back counts as due)."""
+    if not (asked and enabled):
+        return False
+    if not checked_this_run or last is None:
+        return True
+    return now < last or now - last >= UPDATE_EVERY
+
+
+def github_fetch(url: str, headers: dict, timeout: float, limit: int) -> tuple[int, bytes]:
+    """GET `url` with `headers` alone: a fresh session (no cookie kept), no proxy or credentials from the environment,
+    no redirect followed, at most `limit` bytes within `timeout` seconds. Raises what requests raises, or
+    UpdateFetchError."""
+    deadline = time.monotonic() + timeout
+    with requests.Session() as http:
+        http.trust_env = False
+        http.headers.clear()
+        http.headers.update(headers)
+        with http.get(url, timeout=timeout, allow_redirects=False, stream=True) as answer:
+            body = bytearray()
+            for chunk in answer.iter_content(64 * 1024):
+                body += chunk
+                if len(body) > limit:
+                    raise UpdateFetchError("the answer is too large")
+                if time.monotonic() > deadline:
+                    raise UpdateFetchError("the answer is too slow")
+            return answer.status_code, bytes(body)
+
+
+class UpdateCheck:
+    """The answers stored in the settings, the checks, and the thread that runs them on schedule (started in main()
+    only). `fetcher(url, headers, timeout, limit)` answers (status, body): github_fetch, or a fake in tests."""
+
+    def __init__(
+        self,
+        store: "Store",
+        fetcher: "Callable[[str, dict, float, int], tuple[int, bytes]]",
+        *,
+        clock: Callable[[], float] = time.time,
+        current: str = VERSION,
+    ) -> None:
+        self.store, self.fetcher, self.clock, self.current = store, fetcher, clock, current
+        self.headers = {"Accept": "application/vnd.github+json", "User-Agent": f"Moonie-Redirect/{current}"}
+        self.checked_this_run = False
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _flag(self, key: str) -> bool:
+        return self.store.setting(key) == "1"
+
+    def _last(self) -> float | None:
+        try:
+            return float(self.store.setting(UPDATE_LAST) or "")
+        except ValueError:
+            return None
+
+    def available(self) -> dict | None:
+        """The newer release the last good check found, while it is still newer than the running version. Read back
+        through the same guards, whatever the settings hold."""
+        try:
+            found = json.loads(self.store.setting(UPDATE_FOUND) or "null")
+        except ValueError:
+            return None
+        if not isinstance(found, dict):
+            return None
+        version, running = release_version(found.get("version")), release_version(self.current)
+        if version is None or running is None or version <= running:
+            return None
+        return {"version": ".".join(map(str, version)), "url": release_page(found.get("url"))}
+
+    def answer(self) -> dict:
+        return {
+            "asked": self._flag(UPDATE_ASKED),
+            "enabled": self._flag(UPDATE_ENABLED),
+            "current": self.current,
+            "available": self.available(),
+        }
+
+    def choose(self, enabled: bool) -> dict:
+        """The first-run question answered (closed counts as False), or the switch moved."""
+        self.store.set_setting(UPDATE_ASKED, "1")
+        self.store.set_setting(UPDATE_ENABLED, "1" if enabled else "0")
+        log.info("update check: %s", "on" if enabled else "off")
+        if enabled:
+            self._wake.set()
+        return self.answer()
+
+    def check(self) -> dict:
+        """One check, now, whatever the switch says. A failure is logged and changes nothing that was found."""
+        with self._lock:
+            try:
+                status, body = self.fetcher(UPDATE_API, self.headers, UPDATE_TIMEOUT, UPDATE_MAX_BYTES)
+                result = release_result(status, body, self.current)
+                if result["result"] == "failed":
+                    log.warning("update check failed: GitHub answered %s", status)
+            except Exception as error:  # offline, slow, refused: nothing to report, never a crash
+                log.warning("update check failed: %s", type(error).__name__)
+                result = dict(_FAILED)
+            self.checked_this_run = True
+            self.store.set_setting(UPDATE_LAST, str(int(self.clock())))
+            if result["result"] == "update":
+                self.store.set_setting(UPDATE_FOUND, json.dumps({"version": result["version"], "url": result["url"]}))
+            elif result["result"] == "latest":
+                self.store.drop_setting(UPDATE_FOUND)
+            return result
+
+    def due(self) -> bool:
+        asked, enabled = self._flag(UPDATE_ASKED), self._flag(UPDATE_ENABLED)
+        return update_due(asked, enabled, self._last(), self.clock(), self.checked_this_run)
+
+    def tick(self) -> bool:
+        """A scheduled check when one is due. Answers whether one ran."""
+        if not self.due():
+            return False
+        self.check()
+        return True
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="update-check", daemon=True)
+        self._thread.start()
+
+    def stop(self, wait: float = UPDATE_TIMEOUT + 5.0) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(wait)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception as error:  # a database that cannot be read now is tried again at the next poll
+                log.warning("update check skipped: %s", type(error).__name__)
+            self._wake.wait(UPDATE_POLL)
+            self._wake.clear()
+
+
 # --- Web -----------------------------------------------------------------------------------------------------------
 
 
@@ -4765,10 +4977,12 @@ def create_app(
     cloudflare_factory: "Callable[[str], Cloudflare] | None" = None,
     secret_store: "WebhookSecrets | None" = None,
     webhook: "Callable[[Store, WebhookSecrets], Webhook] | None" = None,
+    update_fetcher: "Callable[[str, dict, float, int], tuple[int, bytes]] | None" = None,
 ) -> Flask:
     """The app. Tests hand their fake client in `cloudflare` (as if read from the token file), in
     `cloudflare_factory` what makes a client of a token set in the settings, in `secret_store` a fake secret store for
-    the webhook, and in `webhook` a Webhook built with a resolver and an allow-list that reach a loopback receiver."""
+    the webhook, in `webhook` a Webhook built with a resolver and an allow-list that reach a loopback receiver, and in
+    `update_fetcher` a fake GitHub for the update check (D43)."""
     env = dict(os.environ if env is None else env)
     make_client = cloudflare_factory or Cloudflare
     app = Flask(__name__)
@@ -4829,6 +5043,8 @@ def create_app(
     sync = app.extensions["sync"] = Sync(store, first_client, admin=serving_hosts(base))
     # The webhook's thread starts in main() only, as the sync's
     hook = app.extensions["webhook"] = (webhook or Webhook)(store, secret_store or sealed)
+    # The update check's thread starts in main() only, as the sync's (D43)
+    updates = app.extensions["updates"] = UpdateCheck(store, update_fetcher or github_fetch)
 
     def address_url(row: dict) -> str:
         """The address to share, the one a QR code holds: on the LAN the public URL of a link or a NanoURL and the short
@@ -5706,6 +5922,24 @@ def create_app(
             return api_error(429, "busy")
         return jsonify(result)
 
+    # --- Update check settings JSON API (D43) ---
+    # The admin session alone (the guard, D28). Reading the state never calls GitHub: only Check now and the thread do.
+
+    @app.get("/api/settings/updates")
+    def api_updates():
+        return jsonify(updates.answer())
+
+    @app.put("/api/settings/updates")
+    def api_updates_save():
+        enabled = api_body().get("enabled")
+        if not isinstance(enabled, bool):
+            return api_error(400, "invalid", {"enabled": "true or false"})
+        return jsonify(updates.choose(enabled))
+
+    @app.post("/api/settings/updates/check")
+    def api_updates_check():
+        return jsonify(updates.check() | {"updates": updates.answer()})
+
     return app
 
 
@@ -5799,6 +6033,7 @@ def main(argv: list[str]) -> int:
     app = create_app()
     app.extensions["sync"].start()
     app.extensions["webhook"].start()
+    app.extensions["updates"].start()
     serve(app, host="0.0.0.0", port=int(os.environ.get("MOONIE_HTTP_PORT", "8080")), threads=4)
     return 0
 
