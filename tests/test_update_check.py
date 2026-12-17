@@ -95,9 +95,14 @@ def test_versions_compare_as_numbers_not_text():
 
 @pytest.mark.parametrize(
     "url",
-    [RELEASES + "tag/v10.1.0", RELEASES + "latest"],
+    [
+        RELEASES + "tag/v10.1.0",
+        RELEASES + "tag/1.2.3",
+        RELEASES + "tag/v1.2.3",
+        RELEASES + "tag/v123456789.0.999999999",
+    ],
 )
-def test_a_release_page_of_the_repository_is_kept(url):
+def test_the_exact_tag_page_of_the_repository_is_kept(url):
     assert app.release_page(url) == url
 
 
@@ -121,6 +126,37 @@ def test_a_release_page_of_the_repository_is_kept(url):
         "https://github.com/LunaCreatoris/Moonie-Redirect/releases/tag/\u202ev1",
         "javascript:alert(1)//https://github.com/LunaCreatoris/Moonie-Redirect/releases/",
         RELEASES + "x" * 3000,
+        # Only the exact tag page of a vX.Y.Z or X.Y.Z tag (D43, contract amended 2026-12-17)
+        RELEASES + "latest",
+        RELEASES + "tag/",
+        RELEASES + "tag/v1.2",
+        RELEASES + "tag/v192.0.2.4",
+        RELEASES + "tag/v1.2.3-rc1",
+        RELEASES + "tag/V1.2.3",
+        RELEASES + "tag/vv1.2.3",
+        RELEASES + "tag/v1234567890.0.0",
+        RELEASES + "tag/v1.2.\u0663",  # an Arabic-Indic digit
+        RELEASES + "tag/v1.2.\uff13",  # a fullwidth digit
+        RELEASES + "tag/v1.2.3/",
+        RELEASES + "tag/v1.2.3?x=1",
+        RELEASES + "tag/v1.2.3#top",
+        RELEASES + "tag/v1.2.3;x",
+        RELEASES + "tag/v1.2.3%2F",
+        RELEASES + "tag/v1.2.3%00",
+        RELEASES + "tag/%761.2.3",
+        RELEASES + "tag/./v1.2.3",
+        RELEASES + "tag/../tag/v1.2.3",
+        RELEASES + "tag//v1.2.3",
+        RELEASES + "%2e%2e/releases/tag/v1.2.3",
+        RELEASES + "download/v1.2.3/evil.zip",
+        RELEASES + "tag/v1.2.3\n",
+        "https://github.com//LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        "https://user@github.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        "https://github.com@evil.test/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        "https://GitHub.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        "https://github.com:443/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        "https://evil.test/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3",
+        " " + RELEASES + "tag/v1.2.3",
     ],
 )
 def test_any_other_page_falls_back_to_the_latest_release(url):
@@ -190,6 +226,10 @@ DAY = 24 * 3600
         (True, True, 1000, 1000 + DAY, True, True),
         (True, True, 1000, 500, True, True),  # a clock set back does not stop the check for good
         (True, False, 1000, 1000 + 10 * DAY, True, False),
+        # A stored time that is no finite number counts as due, like a clock set back
+        (True, True, float("nan"), 1000, True, True),
+        (True, True, float("inf"), 1000, True, True),
+        (True, True, float("-inf"), 1000, True, True),
     ],
 )
 def test_the_check_is_due(asked, enabled, last, now, checked, due):
@@ -233,11 +273,28 @@ def test_the_request_names_the_version_and_nothing_else(store):
     assert fetcher.calls == [
         (
             "https://api.github.com/repos/LunaCreatoris/Moonie-Redirect/releases/latest",
-            {"Accept": "application/vnd.github+json", "User-Agent": "Moonie-Redirect/10.0.0"},
+            {
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "Moonie-Redirect/10.0.0",
+                "Accept-Language": "en",
+            },
             10.0,
             app.UPDATE_MAX_BYTES,
         )
     ]
+    ((_, sent, _, _),) = fetcher.calls
+    assert set(sent) == {"Accept", "User-Agent", "Accept-Language"}
+
+
+@pytest.mark.parametrize("stored", ["nan", "inf", "-inf", "NaN", "Infinity", "1e400", "soon", ""])
+def test_a_stored_time_that_is_no_finite_number_makes_the_check_due(store, stored):
+    fetcher, clock = Fetcher(), Clock()
+    fetcher.release("v10.0.0")
+    updates = checker(store, fetcher, clock)
+    updates.choose(True)
+    updates.checked_this_run = True
+    store.set_setting(app.UPDATE_LAST, stored)
+    assert updates.due() is True
 
 
 def test_a_check_on_schedule_runs_at_launch_then_once_a_day(store):
@@ -284,6 +341,12 @@ def test_an_update_found_before_the_app_was_upgraded_is_no_longer_shown(store):
 def test_a_stored_finding_edited_by_hand_is_checked_again(store):
     store.set_setting(app.UPDATE_FOUND, json.dumps({"version": "99.0.0", "url": "https://evil.test/"}))
     assert checker(store, Fetcher()).answer()["available"] == {"version": "99.0.0", "url": LATEST_PAGE}
+    # The exact tag page rule holds on the way back too
+    for url in (RELEASES + "tag/v99.0.0/../../../evil", RELEASES + "latest", RELEASES + "tag/V99.0.0"):
+        store.set_setting(app.UPDATE_FOUND, json.dumps({"version": "99.0.0", "url": url}))
+        assert checker(store, Fetcher()).answer()["available"] == {"version": "99.0.0", "url": LATEST_PAGE}
+    store.set_setting(app.UPDATE_FOUND, json.dumps({"version": "99.0.0", "url": RELEASES + "tag/99.0.0"}))
+    assert checker(store, Fetcher()).answer()["available"] == {"version": "99.0.0", "url": RELEASES + "tag/99.0.0"}
     for broken in ("not json", "[]", json.dumps({"version": "soon"}), json.dumps({"version": 5})):
         store.set_setting(app.UPDATE_FOUND, broken)
         assert checker(store, Fetcher()).answer()["available"] is None
@@ -402,7 +465,7 @@ def session(monkeypatch):
 
 def test_the_fetcher_sends_only_the_given_headers_and_follows_no_redirect(session):
     session.answer = FakeAnswer(302, [b""])
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Moonie-Redirect/10.0.0"}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Moonie-Redirect/10.0.0", "Accept-Language": "en"}
     assert app.github_fetch(app.UPDATE_API, headers, 10.0, 100) == (302, b"")
     (made,) = session.made
     ((url, kwargs, sent, trust_env),) = made.got

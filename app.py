@@ -4714,17 +4714,17 @@ UPDATE_REPO = "LunaCreatoris/Moonie-Redirect"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_RELEASES = f"https://github.com/{UPDATE_REPO}/releases/"
 UPDATE_LATEST_PAGE = UPDATE_RELEASES + "latest"
+UPDATE_TAG_PAGE = UPDATE_RELEASES + "tag/"
 UPDATE_TIMEOUT = 10.0  # seconds for the whole request, connection and answer
 UPDATE_MAX_BYTES = 1 << 20  # a release's JSON holds its notes and assets: far less than this
 UPDATE_EVERY = 24 * 3600  # seconds between two scheduled checks while the app runs
 UPDATE_POLL = 3600.0  # how often the thread asks itself whether a check is due
 UPDATE_BUSY_WAIT = 0.5  # seconds a check waits for one already running before it answers "failed"
-UPDATE_PAGE_MAX = 2048
 UPDATE_ASKED = "update_check_asked"  # "1" once the first-run question is answered, or closed
 UPDATE_ENABLED = "update_check_enabled"  # "1" or "0"
 UPDATE_LAST = "update_check_last"  # epoch seconds of the last check, failed or not
 UPDATE_FOUND = "update_check_found"  # {"version", "url"} of the newer release the last good check found
-_RELEASE_TAG = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})")
+_RELEASE_TAG = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", re.ASCII)
 _NOTHING = {"result": "latest", "version": None, "url": None}
 _FAILED = {"result": "failed", "version": None, "url": None}
 
@@ -4742,14 +4742,12 @@ def release_version(tag: object) -> tuple[int, int, int] | None:
 
 
 def release_page(url: object) -> str:
-    """`url` when it is a page under this repository's releases on GitHub, else the latest release's page."""
+    """`url` when it is exactly this repository's page of a `vX.Y.Z` or `X.Y.Z` tag on GitHub, else the latest
+    release's page. An exact match, not a prefix: any other path, query, fragment, encoding or host is refused."""
     if (
         isinstance(url, str)
-        and len(url) <= UPDATE_PAGE_MAX
-        and url.startswith(UPDATE_RELEASES)
-        and _URL_CHARS.fullmatch(url)
-        and "/." not in url
-        and "%" not in url  # an encoded dot segment (`%2e%2e`) is resolved as `..` by the browser
+        and url.startswith(UPDATE_TAG_PAGE)
+        and _RELEASE_TAG.fullmatch(url[len(UPDATE_TAG_PAGE) :]) is not None
     ):
         return url
     return UPDATE_LATEST_PAGE
@@ -4779,10 +4777,11 @@ def release_result(status: int, body: bytes, current: str) -> dict:
 
 def update_due(asked: bool, enabled: bool, last: float | None, now: float, checked_this_run: bool) -> bool:
     """Whether a scheduled check runs now: never before the question is answered nor while off; then once at launch,
-    and at most once every UPDATE_EVERY seconds (a clock set back counts as due)."""
+    and at most once every UPDATE_EVERY seconds (a clock set back, or a stored time that is no finite number, counts
+    as due)."""
     if not (asked and enabled):
         return False
-    if not checked_this_run or last is None:
+    if not checked_this_run or last is None or not math.isfinite(last):
         return True
     return now < last or now - last >= UPDATE_EVERY
 
@@ -4920,7 +4919,12 @@ class UpdateCheck:
         current: str = VERSION,
     ) -> None:
         self.store, self.fetcher, self.clock, self.current = store, fetcher, clock, current
-        self.headers = {"Accept": "application/vnd.github+json", "User-Agent": f"Moonie-Redirect/{current}"}
+        # A fixed language: nothing in the request says anything about the admin or the host
+        self.headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"Moonie-Redirect/{current}",
+            "Accept-Language": "en",
+        }
         self.checked_this_run = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
