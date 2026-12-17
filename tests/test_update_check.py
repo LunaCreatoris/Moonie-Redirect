@@ -112,6 +112,11 @@ def test_a_release_page_of_the_repository_is_kept(url):
         "http://github.com/LunaCreatoris/Moonie-Redirect/releases/tag/v10.1.0",
         "https://github.com.evil.test/LunaCreatoris/Moonie-Redirect/releases/",
         "https://github.com/LunaCreatoris/Moonie-Redirect/releases/../../../evil",
+        # The browser resolves an encoded dot segment as `..`: it would leave the repository's releases
+        RELEASES + "%2e%2e/%2e%2e/%2e%2e/evil/repo",
+        RELEASES + "%2E%2E/%2E%2E/%2E%2E/evil/repo",
+        RELEASES + ".%2e/.%2e/.%2e/evil/repo",
+        RELEASES + "tag%2fv1",
         "https://github.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1 0",
         "https://github.com/LunaCreatoris/Moonie-Redirect/releases/tag/\u202ev1",
         "javascript:alert(1)//https://github.com/LunaCreatoris/Moonie-Redirect/releases/",

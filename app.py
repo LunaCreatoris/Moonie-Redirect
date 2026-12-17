@@ -4749,6 +4749,7 @@ def release_page(url: object) -> str:
         and url.startswith(UPDATE_RELEASES)
         and _URL_CHARS.fullmatch(url)
         and "/." not in url
+        and "%" not in url  # an encoded dot segment (`%2e%2e`) is resolved as `..` by the browser
     ):
         return url
     return UPDATE_LATEST_PAGE

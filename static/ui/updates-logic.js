@@ -12,7 +12,8 @@ const VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/
 // `url` when it is a page under this app's releases on GitHub, else the latest release's page
 export function releaseUrl(url) {
   if (typeof url !== 'string' || url.length > PAGE_MAX || !url.startsWith(RELEASES)) return LATEST_PAGE
-  if (!URL_CHARS.test(url) || url.includes('/.')) return LATEST_PAGE
+  // An encoded dot segment (%2e%2e) is resolved as .. by the browser: no percent sign at all
+  if (!URL_CHARS.test(url) || url.includes('/.') || url.includes('%')) return LATEST_PAGE
   return url
 }
 
