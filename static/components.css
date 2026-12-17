@@ -220,6 +220,12 @@ a:hover {
   border-bottom: 1px solid var(--line);
 }
 
+/* The quiet line of a newer version (D43): a link of the topbar, beside the status */
+.update-line {
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+}
+
 .topbar-title {
   flex: 1 1 260px;
   min-width: 0;

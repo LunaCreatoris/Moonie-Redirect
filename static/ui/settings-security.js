@@ -7,6 +7,7 @@ import { byCount, isLeaving, keepForNextDraw, noticeLine, spokenCode, submitting
 import { sessionGone } from './lib.js'
 import { originView, passwordCheck, placeCode } from './settings-logic.js'
 import { openModal } from './settings-webhook.js'
+import { drawUpdates } from './updates.js'
 
 const LOGGED_OUT = '/login?out=1'
 
@@ -152,5 +153,6 @@ export function drawSecurity(el, data, ctx, { kept } = {}) {
       ),
     ),
   )
+  drawUpdates(el, data.updates, ctx)
   if (mine?.focus) el.querySelector(mine.focus)?.focus({ preventScroll: true })
 }

@@ -369,7 +369,7 @@ export function createKit(t) {
   // Resolves to true or false. Escape counts as Cancel, and so does leaving the page. `body` is drawn under the text, and
   // with `held` the answer waits until the function it receives is called with true. `other`, {text, value}, adds a third
   // button between the two, which resolves to its value and is never held.
-  function confirm({ title, text, body, held = false, confirm: yes, cancel: no, danger = true, other } = {}) {
+  function confirm({ title, text, body, held = false, confirm: yes, cancel: no, danger = true, other, focusConfirm = false } = {}) {
     return new Promise((resolve) => {
       const close = (answer) => {
         if (!openDialogs.delete(close)) return
@@ -383,6 +383,8 @@ export function createKit(t) {
         onClick: () => close(true),
       })
       answer.disabled = held
+      // The answer the dialog proposes takes the focus first, in place of the first button
+      if (focusConfirm) answer.autofocus = true
       const dialog = h(
         'dialog',
         { class: 'card dialog', 'aria-label': title ?? text },

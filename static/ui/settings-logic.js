@@ -4,6 +4,7 @@
 // What the Settings page decides, with no document, so that node tests it (tests/js).
 
 import { stateReadable } from './cloudflare-logic.js'
+import { updatesReadable } from './updates-logic.js'
 
 // --- The page and its tabs --------------------------------------------------------------------------------------------
 
@@ -120,7 +121,7 @@ export function placeCode(error, places) {
 
 // What each answer must hold for the page to draw it. Something in front may answer 200 with a page of its own.
 export function readable(tab, data) {
-  if (tab === 'security') return Boolean(data?.password && data.sessions)
+  if (tab === 'security') return Boolean(data?.password && data.sessions) && updatesReadable(data.updates)
   if (tab === 'webhook') {
     const { webhook, keys } = data ?? {}
     return Boolean(webhook && Array.isArray(webhook.available) && Array.isArray(webhook.events) && Array.isArray(keys?.keys))

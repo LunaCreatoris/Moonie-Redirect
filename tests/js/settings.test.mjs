@@ -384,7 +384,10 @@ test('a refusal about one field goes under it, with the page own text when it ha
 })
 
 test('an answer the page cannot draw is a failed load', () => {
-  assert.equal(readable('security', { password: { origin: 'file' }, sessions: { active: 1, hours: 12 } }), true)
+  // The Security tab draws the update check's card too (D43): without its state the load failed
+  const updates = { asked: true, enabled: false, current: '10.0.0', available: null }
+  assert.equal(readable('security', { password: { origin: 'file' }, sessions: { active: 1, hours: 12 }, updates }), true)
+  assert.equal(readable('security', { password: { origin: 'file' }, sessions: { active: 1, hours: 12 } }), false)
   assert.equal(readable('security', null), false)
   assert.equal(readable('security', '<html>'), false)
   assert.equal(readable('webhook', { webhook: { available: [], events: [] }, keys: { keys: [] } }), true)
@@ -471,7 +474,7 @@ test('a password change makes it set here; the security answer says it', async (
   assert.equal(await server.api('admin.password', { json: { password: PASSWORD, new_password: 'a new long password' } }), null)
   const after = await server.api('admin.security')
   assert.deepEqual([after.password.origin, after.sessions.active, after.login_brake_seconds], ['stored', 1, 1])
-  assert.equal(readable('security', after), true)
+  assert.equal(readable('security', { ...after, updates: { asked: false, enabled: false } }), true)
 })
 
 test('a new key shows its secret once, then lists with the token file first', async () => {

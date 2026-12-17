@@ -20,6 +20,7 @@ from walk_nanourls import walk as nanourls
 from walk_qrcodes import walk as qrcodes
 from walk_settings import walk as settings
 from walk_settings_cloudflare import walk as settings_cloudflare
+from walk_updates import walk as updates
 
 WALKS = {
     "frame": frame,
@@ -29,6 +30,7 @@ WALKS = {
     "settings-cloudflare": settings_cloudflare,
     "address": address,
     "settings": settings,
+    "updates": updates,
 }
 # Chromium rasterizes on several threads and may round an antialiased edge one way or the other from run to run: one
 # thread, no GPU and no partial raster make every pixel the same on every run
