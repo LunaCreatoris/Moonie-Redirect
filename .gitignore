@@ -11,3 +11,4 @@ data/
 .smbdelete*
 .worktrees/
 .guide-check-private-words
+DECISIONS.md
