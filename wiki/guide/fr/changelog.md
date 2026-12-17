@@ -16,7 +16,7 @@ pour reprendre les liens d'une installation 7.0.1, voir
 
 ### Nouveautés {#unreleased-new}
 
-- Une vérification des mises à jour, au choix : à la première connexion, Redirect demande s'il doit interroger GitHub
+- Une vérification facultative des mises à jour : à la première connexion, Redirect demande s'il doit interroger GitHub
   une fois par jour pour savoir si une version plus récente existe, en n'envoyant que son numéro de version. Une
   version plus récente s'affiche dans la barre du haut, avec un lien vers sa page de publication. L'interrupteur et
   **Check now** sont dans Settings > Security.
