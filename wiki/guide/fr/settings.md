@@ -28,8 +28,8 @@ Un mot de passe oublié se remet à zéro depuis l'hôte : voir [Dépannage](tro
 ## Les mises à jour {#updates}
 
 À la première connexion, Redirect demande **Check for updates automatically?** Avec **Check automatically**, le
-serveur interroge GitHub une fois par jour si une version plus récente est publiée. Il n'envoie que son numéro de
-version, et ne télécharge ni n'installe jamais rien. Avec **Do not check**, ou si vous fermez la question,
+serveur interroge GitHub une fois par jour pour savoir si une version plus récente est publiée. Il n'envoie que son
+numéro de version, et ne télécharge ni n'installe jamais rien. Avec **Do not check**, ou si vous fermez la question,
 la vérification reste désactivée ; la question n'est plus posée.
 
 La carte **Updates**, sous **Security**, contient l'interrupteur **Check for updates automatically** et **Check now**, qui
