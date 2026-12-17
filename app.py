@@ -4787,13 +4787,73 @@ def update_due(asked: bool, enabled: bool, last: float | None, now: float, check
     return now < last or now - last >= UPDATE_EVERY
 
 
-def _github_read(url: str, headers: dict, timeout: float, limit: int, deadline: float) -> tuple[int, bytes]:
+class _FetchCutter:
+    """The sockets of one request to GitHub, so that github_fetch can cut them when it abandons the request: a
+    blocked recv then fails at once and the worker ends, instead of waiting on a peer that trickles."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._cut = False
+
+    def adopt(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.append(sock)
+            if not self._cut:
+                return
+        self._shut(sock)  # made after the cut: it never gets to wait on the peer
+
+    def cut(self) -> None:
+        with self._lock:
+            self._cut = True
+            sockets = list(self._sockets)
+        for sock in sockets:
+            self._shut(sock)
+
+    @staticmethod
+    def _shut(sock: socket.socket) -> None:
+        # shutdown, not close: the worker still owns the descriptor and closes it itself
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+class _CuttableAdapter(requests.adapters.HTTPAdapter):
+    """An HTTPAdapter whose pools hand every new socket to a _FetchCutter."""
+
+    def __init__(self, cutter: _FetchCutter) -> None:
+        self._cutter = cutter
+        super().__init__()
+
+    def get_connection_with_tls_context(self, *args, **kwargs):
+        pool = super().get_connection_with_tls_context(*args, **kwargs)
+        cutter, base = self._cutter, pool.ConnectionCls
+
+        def _new_conn(conn):
+            sock = base._new_conn(conn)
+            cutter.adopt(sock)
+            return sock
+
+        if not getattr(base, "_cuttable", False):
+            pool.ConnectionCls = type(base.__name__, (base,), {"_new_conn": _new_conn, "_cuttable": True})
+        return pool
+
+
+def _github_read(
+    url: str, headers: dict, timeout: float, limit: int, deadline: float, cutter: _FetchCutter
+) -> tuple[int, bytes]:
     """The request itself, run by github_fetch's worker thread."""
     with requests.Session() as http:
         http.trust_env = False
         http.headers.clear()
         http.headers.update(headers)
+        for prefix in ("https://", "http://"):
+            http.mount(prefix, _CuttableAdapter(cutter))
         with http.get(url, timeout=timeout, allow_redirects=False, stream=True) as answer:
+            length = answer.headers.get("Content-Length", "")
+            if length.strip().isdigit() and int(length) > limit:
+                raise UpdateFetchError("the answer is too large")
             body = bytearray()
             for chunk in answer.iter_content(1024):
                 body += chunk
@@ -4810,21 +4870,23 @@ update_fetch_slot = threading.Lock()
 
 def github_fetch(url: str, headers: dict, timeout: float, limit: int) -> tuple[int, bytes]:
     """GET `url` with `headers` alone: a fresh session (no cookie kept), no proxy or credentials from the environment,
-    no redirect followed, at most `limit` bytes, all of it (connection, headers and body) within `timeout` seconds.
-    Raises what requests raises, or UpdateFetchError.
+    no redirect followed, at most `limit` bytes (a larger declared Content-Length is refused before the body is read),
+    all of it (connection, headers and body) within `timeout` seconds. Raises what requests raises, or UpdateFetchError.
 
     requests' timeout bounds each socket read, not the whole answer: a server that trickles a byte now and then would
     hold the request for as long as it likes. So the request runs in a daemon worker thread, joined for `timeout`
-    seconds and abandoned past that (D43). An abandoned worker still holds the fetch slot, so at most one such thread
-    exists: a fetch that finds the slot taken fails at once instead of adding another."""
+    seconds and abandoned past that (D43): its sockets are shut down, so the blocked read fails and the worker ends.
+    The worker holds the fetch slot until it really ends, so at most one such thread exists: a fetch that finds the
+    slot taken fails at once instead of adding another."""
     if not update_fetch_slot.acquire(blocking=False):
         raise UpdateFetchError("an earlier request to GitHub is still running")
     deadline = time.monotonic() + timeout
     outcome: dict = {}
+    cutter = _FetchCutter()
 
     def run() -> None:
         try:
-            outcome["answer"] = _github_read(url, headers, timeout, limit, deadline)
+            outcome["answer"] = _github_read(url, headers, timeout, limit, deadline, cutter)
         except BaseException as error:  # handed to the caller, if it still waits
             outcome["error"] = error
         finally:
@@ -4838,6 +4900,7 @@ def github_fetch(url: str, headers: dict, timeout: float, limit: int) -> tuple[i
         raise
     worker.join(timeout)
     if worker.is_alive():
+        cutter.cut()
         raise UpdateFetchError("the answer is too slow")
     if "error" in outcome:
         raise outcome["error"]

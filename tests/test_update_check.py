@@ -354,10 +354,12 @@ def test_the_thread_checks_once_started_and_stops(store):
 
 
 class FakeAnswer:
-    def __init__(self, status: int, chunks: list[bytes]) -> None:
-        self.status_code, self.chunks = status, chunks
+    def __init__(self, status: int, chunks: list[bytes], headers: dict | None = None) -> None:
+        self.status_code, self.chunks, self.headers = status, chunks, headers or {}
+        self.read = False
 
     def iter_content(self, size):
+        self.read = True
         yield from self.chunks
 
     def __enter__(self):
@@ -376,6 +378,9 @@ class FakeSession:
         self.trust_env = True
         self.got: list[tuple] = []
         FakeSession.made.append(self)
+
+    def mount(self, prefix, adapter):
+        pass
 
     def get(self, url, **kwargs):
         self.got.append((url, kwargs, dict(self.headers), self.trust_env))
@@ -415,6 +420,20 @@ def test_the_fetcher_caps_the_answer(session):
         app.github_fetch(app.UPDATE_API, {}, 10.0, 100)
     session.answer = FakeAnswer(200, [b"a" * 60, b"b" * 40])
     assert app.github_fetch(app.UPDATE_API, {}, 10.0, 100) == (200, b"a" * 60 + b"b" * 40)
+
+
+@pytest.mark.parametrize("length", ["101", " 101 ", "99999999999999999999"])
+def test_the_fetcher_refuses_a_declared_length_over_its_cap_before_reading(session, length):
+    session.answer = FakeAnswer(200, [b"a" * 10], {"Content-Length": length})
+    with pytest.raises(app.UpdateFetchError):
+        app.github_fetch(app.UPDATE_API, {}, 10.0, 100)
+    assert session.answer.read is False
+
+
+@pytest.mark.parametrize("length", ["100", "", "abc", "-5"])
+def test_the_fetcher_reads_an_answer_whose_declared_length_is_within_its_cap_or_unusable(session, length):
+    session.answer = FakeAnswer(200, [b"a" * 10], {"Content-Length": length})
+    assert app.github_fetch(app.UPDATE_API, {}, 10.0, 100) == (200, b"a" * 10)
 
 
 def test_the_fetcher_gives_up_past_its_time(session, monkeypatch):
@@ -507,15 +526,27 @@ def test_the_fetcher_gives_up_at_its_deadline_on_a_slow_server(trickler, head):
     assert time.monotonic() - started < 1.0 + 0.5
 
 
-def test_a_second_fetch_does_not_wait_for_an_abandoned_one(trickler):
-    server = trickler(pause=0.2, head=True)
+@pytest.mark.parametrize("head", [True, False], ids=["slow-headers", "slow-body"])
+def test_an_abandoned_fetch_frees_its_slot_while_the_server_still_trickles(trickler, head):
+    server = trickler(pause=0.2, head=head)
     with pytest.raises(app.UpdateFetchError):
-        app.github_fetch(server.url, {}, 0.5, 1000)
-    # The first request is still running, abandoned: no second one piles up behind it
-    started = time.monotonic()
-    with pytest.raises(app.UpdateFetchError):
-        app.github_fetch(server.url, {}, 5.0, 1000)
-    assert time.monotonic() - started < 0.5
+        app.github_fetch(server.url, {}, 1.0, 1000)
+    # Its connection is closed at the deadline: the worker ends now, not once the peer stops sending
+    assert app.update_fetch_slot.acquire(timeout=0.5)
+    app.update_fetch_slot.release()
+    assert server.thread.is_alive() and not server.stopped.is_set()
+
+
+def test_a_second_fetch_does_not_wait_for_an_abandoned_one():
+    # An abandoned worker that cannot be cut loose still holds the slot: no second request piles up behind it
+    assert app.update_fetch_slot.acquire(blocking=False)
+    try:
+        started = time.monotonic()
+        with pytest.raises(app.UpdateFetchError):
+            app.github_fetch(app.UPDATE_API, {}, 5.0, 1000)
+        assert time.monotonic() - started < 0.5
+    finally:
+        app.update_fetch_slot.release()
 
 
 def test_the_fetcher_reads_a_fast_server_whole(trickler):
