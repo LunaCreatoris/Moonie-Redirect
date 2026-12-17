@@ -38,3 +38,6 @@ is planned. Each one comes back only when a real need asks for it.
   commit per release), and attestations (`actions/attest-build-provenance`, or cosign) need `id-token: write` and
   `attestations: write` on the release job plus a check on the deploying side. Left out for now: one owner, one
   registry, and the release's tag checks; it comes back if the image is consumed by others or deployed unattended.
+- **Update check through an HTTP proxy**: the check (D43) reads no proxy setting from the environment, so that nothing
+  but its two headers ever leaves with it. An install that reaches GitHub only through a proxy reports nothing, and
+  **Check now** says the check failed. A dedicated variable would bring it back if a real install needs it.

@@ -388,7 +388,9 @@ HTML_SINKS = re.compile(
     r"\.(innerHTML|outerHTML|insertAdjacentHTML|srcdoc)\b|document\.write|\beval\s*\(|new Function\b"
     r"|DOMParser|createContextualFragment|setTimeout\(\s*['\"`]"
 )
-KEY = re.compile(r"'((?:redirect|cloudflare|common|state|notfound|errors|settings|instance|keys|webhook)\.[a-z0-9_]+)'")
+KEY = re.compile(
+    r"'((?:redirect|cloudflare|common|state|notfound|errors|settings|instance|keys|webhook|updates)\.[a-z0-9_]+)'"
+)
 
 
 def test_the_modules_exist():
@@ -408,6 +410,8 @@ def test_the_modules_exist():
         "settings-security.js",
         "settings-webhook.js",
         "shell.js",
+        "updates.js",
+        "updates-logic.js",
     }
 
 

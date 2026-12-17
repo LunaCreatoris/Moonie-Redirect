@@ -82,6 +82,7 @@ class Live:
         env: dict[str, str] | None = None,
         prepare: Any = None,
         app_options: dict[str, Any] | None = None,
+        update_asked: bool = True,
     ) -> None:
         self.browser, self.playwright = browser, playwright
         self.run = run
@@ -112,7 +113,14 @@ class Live:
         # Cloudflare is the in-memory fake of the tests, never the real API; with none it is off. `app_options` hand the
         # app the fakes of the settings: what makes a client of a token set there, and a webhook that reaches a loopback
         # receiver
-        self.app = redirect.create_app(settings, cloudflare=cloudflare, **(app_options or {}))
+        # GitHub is never reached either: a walk that presses Check now hands its own fake
+        options = {"update_fetcher": self.no_github} | (app_options or {})
+        self.app = redirect.create_app(settings, cloudflare=cloudflare, **options)
+        # The update check's first-run question is answered, as on an install already in use: only the walk of the
+        # update check (walk_updates.py) asks it (D43)
+        if update_asked:
+            self.app.extensions["store"].set_setting(redirect.UPDATE_ASKED, "1")
+            self.app.extensions["store"].set_setting(redirect.UPDATE_ENABLED, "0")
         # One request at a time, in the order they come: the draws follow the walk, never a race between threads
         self.server = make_server("127.0.0.1", 0, self.app, threaded=False)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
@@ -139,6 +147,11 @@ class Live:
         self.api = playwright.request.new_context(
             base_url=self.base, extra_http_headers={"Authorization": f"Bearer {TOKEN}"}
         )
+
+    def no_github(self, *_args: Any) -> tuple[int, bytes]:
+        """The update check's fetcher of a walk that hands none: a call fails the walk, whatever the page shows."""
+        self.errors.append("github: a walk tried to reach GitHub")
+        raise ConnectionError("no network in the goldens")
 
     def check_clean(self) -> None:
         """Fails on any script error or refusal of the policy seen since the walk began."""

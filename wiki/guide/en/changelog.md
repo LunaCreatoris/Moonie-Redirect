@@ -11,6 +11,14 @@ Versions 3.0.0 to 7.0.1 were private releases of an earlier app with the same na
 were never public. Version 8.0.0 rewrote it as this standalone app: to bring the links of a 7.0.1 install over, see
 [Bring over the links of an earlier install](upgrading.md#import-v7).
 
+## Unreleased {#unreleased}
+
+### New {#unreleased-new}
+
+- An optional update check: at the first sign-in, Redirect asks whether to check GitHub once a day for a newer
+  version, sending only its version number. A newer version shows in the top bar with a link to its release page.
+  The switch and **Check now** are under Settings > Security.
+
 ## 10.0.0 - 2026-12-11 {#v10-0-0}
 
 ### Breaking {#v10-0-0-breaking}

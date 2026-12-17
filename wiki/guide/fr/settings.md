@@ -1,6 +1,6 @@
 ---
 title: Les réglages
-description: Le mot de passe et les sessions, le webhook, les clés d'API et leurs portées, le jeton Cloudflare.
+description: Le mot de passe et les sessions, la vérification des mises à jour, le webhook, les clés d'API et leurs portées, le jeton Cloudflare.
 order: 5
 ---
 
@@ -24,6 +24,20 @@ chaque nouvel échec double l'attente, jusqu'à une minute. Les autres adresses,
 déjà ouvertes ne sont pas touchées.
 
 Un mot de passe oublié se remet à zéro depuis l'hôte : voir [Dépannage](troubleshooting.md#lost-password).
+
+## Les mises à jour {#updates}
+
+À la première connexion, Redirect demande **Check for updates automatically?** Avec **Check automatically**, le
+serveur interroge GitHub une fois par jour pour savoir si une version plus récente est publiée. Il n'envoie que son
+numéro de version, et ne télécharge ni n'installe jamais rien. Avec **Do not check**, ou si vous fermez la question,
+la vérification reste désactivée ; la question n'est plus posée.
+
+La carte **Updates**, sous **Security**, contient l'interrupteur **Check for updates automatically** et **Check now**, qui
+vérifie tout de suite, même interrupteur désactivé, et affiche le résultat sur place : une nouvelle version avec
+**Show the release**, la dernière version, ou une vérification qui a échoué.
+
+Quand une version plus récente est connue, la barre du haut affiche **Version X.Y.Z is available**, qui ouvre sa page
+de publication sur GitHub dans un nouvel onglet. Pour l'installer, suivez [Mettre à jour](upgrading.md).
 
 ## Le webhook {#webhook}
 

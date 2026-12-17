@@ -16,6 +16,8 @@ import nanourls from './nanourls.js'
 import qrcodes from './qrcodes.js'
 import settings from './settings.js'
 import { tabAddress } from './settings-logic.js'
+import { askAboutUpdates, renderUpdateLine } from './updates.js'
+import { needsQuestion } from './updates-logic.js'
 import strings from './en.json' with { type: 'json' }
 
 const SKELETON_BARS = [1, 2, 3, 4, 5]
@@ -81,6 +83,9 @@ const ACTIONS = {
   'admin.cf_token_set': { path: () => '/api/settings/cloudflare/token', method: 'PUT' },
   'admin.cf_token_clear': { path: () => '/api/settings/cloudflare/token', method: 'DELETE' },
   'admin.cf_item_limit': { path: () => '/api/settings/cloudflare/item-limit', method: 'PUT' },
+  'admin.updates': { path: () => '/api/settings/updates' },
+  'admin.updates_save': { path: () => '/api/settings/updates', method: 'PUT' },
+  'admin.updates_check': { path: () => '/api/settings/updates/check', method: 'POST' },
 }
 
 // One action, through `call` (the shell's request, with the session's ways to renew its token). Throws what `call` throws,
@@ -143,6 +148,8 @@ function start() {
     cleanups: [], // the page's, run on leaving
     address: null, // the address the page on screen belongs to, fragment left out
     count: null, // the last count of links the status said
+    updates: null, // the update check's state, as the server last said it (D43)
+    asking: false, // the first-run question is open
   }
 
   function currentUrl() {
@@ -329,6 +336,11 @@ function start() {
         if (!stale()) navigate(path)
       },
       reload: () => (stale() ? undefined : route()),
+      // The update check's state changed in the page (its switch, Check now): the shell's line follows
+      updated(answer) {
+        state.updates = answer
+        renderUpdateLine($('update'), answer, t)
+      },
       ui: { ...kit, confirm: (options) => (stale() ? Promise.resolve(false) : kit.confirm(options)) },
     }
   }
@@ -383,6 +395,31 @@ function start() {
     }
   }
 
+  // The update check's state, for the shell's line and the first-run question. One that cannot be read shows neither.
+  async function readUpdates(signal) {
+    try {
+      return await call('/api/settings/updates', { signal })
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error
+      return null
+    }
+  }
+
+  // Asked once, after a page is drawn, until it has an answer: closing it says Do not check
+  async function askUpdates() {
+    if (state.asking || !needsQuestion(state.updates)) return
+    state.asking = true
+    try {
+      const answer = await askAboutUpdates(kit, t, (enabled) => api('admin.updates_save', { json: { enabled } }))
+      if (answer) {
+        state.updates = answer
+        renderUpdateLine($('update'), answer, t)
+      }
+    } finally {
+      state.asking = false
+    }
+  }
+
   async function route() {
     // In place of the old address, which Back must not find again
     const moved = movedTo(location.pathname, location.search)
@@ -395,14 +432,16 @@ function start() {
     showLoading()
     renderFrame(target, state.count)
     try {
-      state.count = await readCount(signal)
+      ;[state.count, state.updates] = await Promise.all([readCount(signal), readUpdates(signal)])
     } catch {
       return
     }
     if (stale()) return
     renderFrame(target, state.count)
+    renderUpdateLine($('update'), state.updates, t)
     if (!target) showNotFound()
     else await runPage(target.item.page, generation, signal)
+    if (!stale()) askUpdates()
   }
 
   function sameAddress(path) {

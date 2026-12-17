@@ -10,7 +10,11 @@ import { drawWebhook } from './settings-webhook.js'
 
 // What each tab reads before it is drawn
 const LOADS = {
-  security: (ctx) => ctx.api('admin.security'),
+  // The sign-in, and the update check's card under it (D43)
+  security: async (ctx) => {
+    const [security, updates] = await Promise.all([ctx.api('admin.security'), ctx.api('admin.updates')])
+    return { ...security, updates }
+  },
   webhook: async (ctx) => {
     const [webhook, keys] = await Promise.all([ctx.api('admin.webhook'), ctx.api('admin.keys')])
     return { webhook, keys }

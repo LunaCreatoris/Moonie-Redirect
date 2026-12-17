@@ -62,7 +62,7 @@ compose-check:
 test-js:
     docker run --rm -v "{{justfile_directory()}}":/src -w /src {{node_image}} sh -c "node --test tests/js/*.test.mjs"
 
-# Capture the goldens into tests/goldens: every walk, or the ones named (frame links nanourls qrcodes address settings settings-cloudflare); the guide's screenshots follow
+# Capture the goldens into tests/goldens: every walk, or the ones named (frame links nanourls qrcodes address settings settings-cloudflare updates); the guide's screenshots follow
 goldens *WALKS:
     {{in_browser}} "{{harness}} --out tests/goldens {{WALKS}} && python tools/guide_images.py copy"
 
