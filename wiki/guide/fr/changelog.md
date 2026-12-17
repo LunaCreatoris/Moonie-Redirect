@@ -12,6 +12,15 @@ framework de plugins. Elles n'ont jamais été publiques. La version 8.0.0 l'a r
 pour reprendre les liens d'une installation 7.0.1, voir
 [Reprendre les liens d'une installation antérieure](upgrading.md#import-v7).
 
+## Pas encore publié {#unreleased}
+
+### Nouveautés {#unreleased-new}
+
+- Une vérification des mises à jour, au choix : à la première connexion, Redirect demande s'il doit interroger GitHub
+  une fois par jour pour savoir si une version plus récente existe, en n'envoyant que son numéro de version. Une
+  version plus récente s'affiche dans la barre du haut, avec un lien vers sa page de publication. L'interrupteur et
+  **Check now** sont dans Settings > Security.
+
 ## 10.0.0 - 2026-12-11 {#v10-0-0}
 
 ### Changements incompatibles {#v10-0-0-breaking}

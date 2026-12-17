@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: The password and the sessions, the webhook, API keys and their scopes, the Cloudflare token.
+description: The password and the sessions, the update check, the webhook, API keys and their scopes, the Cloudflare token.
 order: 5
 ---
 
@@ -22,6 +22,19 @@ After a wrong password, any new attempt from the same address is refused for one
 doubles the wait, up to one minute. Other addresses, redirects, the API and sessions already open are not affected.
 
 A forgotten password is reset from the host: see [Troubleshooting](troubleshooting.md#lost-password).
+
+## Updates {#updates}
+
+At the first sign-in, Redirect asks **Check for updates automatically?** With **Check automatically**, the server asks
+GitHub once a day whether a newer version is published. It sends only its version number, and never downloads or
+installs anything. **Do not check**, or closing the question, leaves it off; it is not asked again.
+
+The **Updates** card, under **Security**, holds the switch **Check for updates automatically** and **Check now**, which
+asks at once, even with the switch off, and says the result in place: a new version with **Show the release**, the
+latest version, or a check that failed.
+
+When a newer version is known, the top bar shows **Version X.Y.Z is available**, which opens its release page on GitHub
+in a new tab. To install it, follow [Upgrading](upgrading.md).
 
 ## The webhook {#webhook}
 

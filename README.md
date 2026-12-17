@@ -258,7 +258,7 @@ value, for a path under `.well-known` on a host, or for the host this instance i
 
 - **Security**: where the admin password comes from (`Set here`, `From file`, `Not set`), **Change password** (the
   current one, then a new one of 12 to 1024 characters; every other session ends, this one stays) and **End all
-  sessions** (you included).
+  sessions** (you included). Under them, **Updates**: the update check's switch and **Check now** (below).
 - **Webhook & API**: the webhook (URL, signing secret, events, **Send test**, the last delivery and what waits),
   then the API keys: **New key** (a name, scopes, your password), whose secret is shown once, and **Revoke**. The token
   file shows as a fixed `Token file` row with every scope: remove the file and restart to revoke it.
@@ -379,6 +379,27 @@ function signedByRedirect(secret, headers, body) {
 | GET | `/api/settings/cloudflare` | `{token: {origin, state, missing, unverified, checked_at}, item_limit: {value, origin}}` |
 | PUT, DELETE | `/api/settings/cloudflare/token` | `{token}` to set (`400 token_invalid` when Cloudflare refuses it), or clear |
 | PUT | `/api/settings/cloudflare/item-limit` | `{value}`: a whole number, or `null` for the fallback |
+| GET, PUT | `/api/settings/updates` | `{asked, enabled, current, available: {version, url} \| null}`; `{enabled}` to save, which answers the first-run question |
+| POST | `/api/settings/updates/check` | one check now, whatever the switch: `{result: update\|latest\|failed, version, url, updates}` |
+
+### The update check
+
+The app contacts GitHub only if the admin agrees, and sends only its version (D43). At the first admin page after the
+sign-in, a question asks whether to check for updates automatically; closing it counts as **Do not check**, and it is
+not asked again. The answer is kept in the database (`update_check_asked`, `update_check_enabled`) and changes under
+Settings > Security.
+
+- When on, the server (never the browser) asks
+  `https://api.github.com/repos/LunaCreatoris/Moonie-Redirect/releases/latest` once at start, then at most once every
+  24 hours. **Check now** asks at once, whatever the switch says.
+- The request carries `Accept: application/vnd.github+json` and `User-Agent: Moonie-Redirect/<version>`, nothing else:
+  no token, no cookie, no proxy setting or credential from the environment, no identifier of the install. It follows
+  no redirect, reads at most 1 MiB and gives up after 10 seconds.
+- A newer `vX.Y.Z` tag shows a quiet line in the admin's top bar, **Version X.Y.Z is available**, which opens the
+  release page on GitHub in a new tab. Only a page under the repository's releases is linked; any other address the
+  answer names becomes the latest release's page. Nothing is ever downloaded or installed.
+- An older or equal release, none published (`404`), a rate limit, a timeout or an unreadable answer reports nothing,
+  and is only logged. Only **Check now** says that a check failed. A check never holds a redirect or an admin page.
 
 ### Variables
 
