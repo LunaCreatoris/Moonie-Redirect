@@ -4,17 +4,16 @@
 
 const RELEASES = 'https://github.com/LunaCreatoris/Moonie-Redirect/releases/'
 export const LATEST_PAGE = `${RELEASES}latest`
-const PAGE_MAX = 2048
-// Printable ASCII, without space and backslash: what the server keeps in a release page too
-const URL_CHARS = /^[!-[\]-~]+$/
+const TAG_PAGE = `${RELEASES}tag/`
+// A vX.Y.Z or X.Y.Z tag, ASCII digits only: the same rule as the server's release page
+const TAG = /^v?[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/
 const VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/
 
-// `url` when it is a page under this app's releases on GitHub, else the latest release's page
+// `url` when it is exactly this app's page of a vX.Y.Z or X.Y.Z tag on GitHub, else the latest release's page. An
+// exact match, not a prefix: any other path, query, fragment, encoding or host is refused.
 export function releaseUrl(url) {
-  if (typeof url !== 'string' || url.length > PAGE_MAX || !url.startsWith(RELEASES)) return LATEST_PAGE
-  // An encoded dot segment (%2e%2e) is resolved as .. by the browser: no percent sign at all
-  if (!URL_CHARS.test(url) || url.includes('/.') || url.includes('%')) return LATEST_PAGE
-  return url
+  if (typeof url !== 'string' || !url.startsWith(TAG_PAGE)) return LATEST_PAGE
+  return TAG.test(url.slice(TAG_PAGE.length)) ? url : LATEST_PAGE
 }
 
 // What the state must hold to be read: something in front may answer 200 with a page of its own

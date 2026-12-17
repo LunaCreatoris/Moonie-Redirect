@@ -15,7 +15,9 @@ const state = (fields = {}) => ({ asked: true, enabled: false, current: '10.0.0'
 
 test('a release page of the repository is kept, any other address is the latest release', () => {
   assert.equal(LATEST_PAGE, `${RELEASES}latest`)
-  assert.equal(releaseUrl(`${RELEASES}tag/v10.1.0`), `${RELEASES}tag/v10.1.0`)
+  for (const kept of ['v10.1.0', '1.2.3', 'v1.2.3', 'v123456789.0.999999999']) {
+    assert.equal(releaseUrl(`${RELEASES}tag/${kept}`), `${RELEASES}tag/${kept}`)
+  }
   for (const url of [
     undefined,
     null,
@@ -32,6 +34,37 @@ test('a release page of the repository is kept, any other address is the latest 
     `${RELEASES}tag%2fv1`,
     `${RELEASES}tag/v1 0`,
     `${RELEASES}${'x'.repeat(3000)}`,
+    // Only the exact tag page of a vX.Y.Z or X.Y.Z tag (D43, contract amended 2026-12-17)
+    `${RELEASES}latest`,
+    `${RELEASES}tag/`,
+    `${RELEASES}tag/v1.2`,
+    `${RELEASES}tag/v192.0.2.4`,
+    `${RELEASES}tag/v1.2.3-rc1`,
+    `${RELEASES}tag/V1.2.3`,
+    `${RELEASES}tag/vv1.2.3`,
+    `${RELEASES}tag/v1234567890.0.0`,
+    `${RELEASES}tag/v1.2.\u0663`,
+    `${RELEASES}tag/v1.2.\uff13`,
+    `${RELEASES}tag/v1.2.3/`,
+    `${RELEASES}tag/v1.2.3?x=1`,
+    `${RELEASES}tag/v1.2.3#top`,
+    `${RELEASES}tag/v1.2.3;x`,
+    `${RELEASES}tag/v1.2.3%2F`,
+    `${RELEASES}tag/%761.2.3`,
+    `${RELEASES}tag/./v1.2.3`,
+    `${RELEASES}tag/../tag/v1.2.3`,
+    `${RELEASES}tag//v1.2.3`,
+    `${RELEASES}%2e%2e/releases/tag/v1.2.3`,
+    `${RELEASES}download/v1.2.3/evil.zip`,
+    `${RELEASES}tag/v1.2.3\n`,
+    'https://github.com//LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'https://user@github.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'https://github.com@evil.test/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'https://GitHub.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'https://github.com:443/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'https://evil.test/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    'http://github.com/LunaCreatoris/Moonie-Redirect/releases/tag/v1.2.3',
+    ` ${RELEASES}tag/v1.2.3`,
   ]) {
     assert.equal(releaseUrl(url), LATEST_PAGE, String(url))
   }
