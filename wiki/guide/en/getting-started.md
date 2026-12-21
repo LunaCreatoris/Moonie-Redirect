@@ -226,7 +226,7 @@ image from your copy of the repository rather than pull it.
 ### Check {#check}
 
 Check that the links' address followed by `/health`, for example `http://192.0.2.10:8080/health`, answers
-`{"status": "ok", "version": "10.1.0"}`.
+`{"status": "ok", "version": "10.1.1"}`.
 
 ## First sign-in {#first-login}
 

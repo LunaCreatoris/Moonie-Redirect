@@ -15,7 +15,7 @@ The image is published for linux/amd64 and linux/arm64 on GitHub's registry, `gh
 
 ```sh
 git clone https://github.com/LunaCreatoris/Moonie-Redirect.git && cd Moonie-Redirect
-docker pull ghcr.io/lunacreatoris/moonie-redirect:10.1.0
+docker pull ghcr.io/lunacreatoris/moonie-redirect:10.1.1
 cp .env.example .env   # set MOONIE_REDIRECT_PUBLIC_BASE_URL, such as http://192.0.2.10:8080
 # create the secret files in secrets/, as .env.example says
 docker compose up -d   # LAN mode, the published image; `docker compose up -d --build` builds this checkout instead
@@ -59,7 +59,7 @@ Every link also answers at its short link, `/links/<id>`, where `<id>` is 8 lett
 - A visit only reads, on a read-only connection. Each visit logs one line with the path and the status, never the
   target, which may carry a token.
 
-`GET /health` answers `{"status": "ok", "version": "10.1.0"}`, or `503` when the database cannot be read.
+`GET /health` answers `{"status": "ok", "version": "10.1.1"}`, or `503` when the database cannot be read.
 
 ### Admin pages
 

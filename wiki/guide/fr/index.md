@@ -1,7 +1,7 @@
 ---
 title: Moonie Redirect
 description: Redirect fait des liens figés dont la cible, elle, peut changer.
-status: Version 10.1.0
+status: Version 10.1.1
 github: https://github.com/LunaCreatoris/Moonie-Redirect
 order: 2
 ---

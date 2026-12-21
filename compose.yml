@@ -14,7 +14,7 @@ services:
     # The published image of this version (MOONIE_REDIRECT_IMAGE names another), pulled on the first
     # `docker compose up`; built from this repository's Dockerfile when it cannot be, or with --build
     build: .
-    image: ${MOONIE_REDIRECT_IMAGE:-ghcr.io/lunacreatoris/moonie-redirect:10.1.0}
+    image: ${MOONIE_REDIRECT_IMAGE:-ghcr.io/lunacreatoris/moonie-redirect:10.1.1}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
