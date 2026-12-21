@@ -12,6 +12,13 @@ framework de plugins. Elles n'ont jamais été publiques. La version 8.0.0 l'a r
 pour reprendre les liens d'une installation 7.0.1, voir
 [Reprendre les liens d'une installation antérieure](upgrading.md#import-v7).
 
+## Pas encore publié {#unreleased}
+
+### Corrections {#unreleased-fixed}
+
+- Une vérification des mises à jour à laquelle GitHub répond trop lentement s'arrête vraiment à sa limite de temps, et
+  ne fait plus échouer les suivantes.
+
 ## 10.1.0 - 2026-12-21 {#v10-1-0}
 
 ### Nouveautés {#v10-1-0-new}

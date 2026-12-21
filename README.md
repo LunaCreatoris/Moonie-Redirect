@@ -392,7 +392,8 @@ Settings > Security.
 - When on, the server (never the browser) asks
   `https://api.github.com/repos/LunaCreatoris/Moonie-Redirect/releases/latest` once at start, then at most once every
   24 hours. **Check now** asks at once, whatever the switch says.
-- The request carries `Accept: application/vnd.github+json` and `User-Agent: Moonie-Redirect/<version>`, nothing else:
+- The request carries `User-Agent: Moonie-Redirect/<version>` and headers that are the same for every install:
+  `Accept: application/vnd.github+json`, `Accept-Language: en`, `Accept-Encoding: identity` and the `Host`. It holds
   no token, no cookie, no proxy setting or credential from the environment, no identifier of the install. It follows
   no redirect, reads at most 1 MiB and gives up after 10 seconds.
 - A newer `vX.Y.Z` tag shows a quiet line in the admin's top bar, **Version X.Y.Z is available**, which opens the
