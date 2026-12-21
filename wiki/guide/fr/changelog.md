@@ -12,16 +12,16 @@ framework de plugins. Elles n'ont jamais été publiques. La version 8.0.0 l'a r
 pour reprendre les liens d'une installation 7.0.1, voir
 [Reprendre les liens d'une installation antérieure](upgrading.md#import-v7).
 
-## Pas encore publié {#unreleased}
+## 10.1.0 - 2026-12-21 {#v10-1-0}
 
-### Nouveautés {#unreleased-new}
+### Nouveautés {#v10-1-0-new}
 
 - Une vérification facultative des mises à jour : à la première connexion, Redirect demande s'il doit interroger GitHub
   une fois par jour pour savoir si une version plus récente existe, en n'envoyant que son numéro de version. Une
   version plus récente s'affiche dans la barre du haut, avec un lien vers sa page de publication. L'interrupteur et
   **Check now** sont dans Settings > Security.
 
-### Corrections {#unreleased-fixed}
+### Corrections {#v10-1-0-fixed}
 
 - Mise à jour de sécurité de la bibliothèque HTTP (urllib3 2.8.1) : un serveur malveillant ou compromis que Redirect
   contacte ne peut plus épuiser sa mémoire ni le bloquer avec une réponse piégée.

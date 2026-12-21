@@ -152,7 +152,7 @@ def test_the_session_token_is_for_the_session_only(client):
 
 
 def test_version_is_10_0_0():
-    assert app.VERSION == "10.0.0"
+    assert app.VERSION == "10.1.0"
 
 
 # --- The frame --------------------------------------------------------------------------------------------------------

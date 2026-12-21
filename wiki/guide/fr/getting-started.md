@@ -233,7 +233,7 @@ construisent l'image à partir de votre copie du dépôt au lieu de la récupér
 ### Vérifier {#check}
 
 Vérifiez que l'adresse des liens suivie de `/health`, par exemple `http://192.0.2.10:8080/health`, répond
-`{"status": "ok", "version": "10.0.0"}`.
+`{"status": "ok", "version": "10.1.0"}`.
 
 ## Première connexion {#first-login}
 

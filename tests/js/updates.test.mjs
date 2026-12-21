@@ -11,7 +11,7 @@ import { LATEST_PAGE, availableLine, checkView, needsQuestion, releaseUrl, updat
 
 const t = makeT(strings)
 const RELEASES = 'https://github.com/LunaCreatoris/Moonie-Redirect/releases/'
-const state = (fields = {}) => ({ asked: true, enabled: false, current: '10.0.0', available: null, ...fields })
+const state = (fields = {}) => ({ asked: true, enabled: false, current: '10.1.0', available: null, ...fields })
 
 test('a release page of the repository is kept, any other address is the latest release', () => {
   assert.equal(LATEST_PAGE, `${RELEASES}latest`)

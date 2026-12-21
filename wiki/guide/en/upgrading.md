@@ -20,7 +20,7 @@ container. If `MOONIE_REDIRECT_IMAGE` names an image of its own, change it yours
 Git, download the archive again and replace the repository's files, keeping `.env` and `secrets/`.
 
 As a Portainer stack made with the web editor, open the stack, change the version at the end of its `image` line
-(`ghcr.io/lunacreatoris/moonie-redirect:10.0.0`, for example), then run **Update the stack** with **Re-pull image**
+(`ghcr.io/lunacreatoris/moonie-redirect:10.1.0`, for example), then run **Update the stack** with **Re-pull image**
 on: the container is recreated on the new image. A **Repository** stack takes the new `compose.yml` with
 **Pull and redeploy**.
 
@@ -89,7 +89,7 @@ Portainer stack, run the image on the stack's volume, which `docker volume ls` n
 `moonie-redirect_data` for a `moonie-redirect` stack:
 
 ```sh
-docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test ghcr.io/lunacreatoris/moonie-redirect:10.0.0 python app.py import-v7 /import/moonie.db
+docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test ghcr.io/lunacreatoris/moonie-redirect:10.1.0 python app.py import-v7 /import/moonie.db
 ```
 
 The import opens the file read-only, adds every row whose id and path are free, and prints how many rows it brought

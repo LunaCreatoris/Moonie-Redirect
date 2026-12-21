@@ -20,7 +20,7 @@ puis `just run`, ou `just run-proxy`. Sans Git,
 téléchargez de nouveau l'archive et remplacez les fichiers du dépôt, en gardant `.env` et `secrets/`.
 
 En pile Portainer faite avec l'éditeur web, ouvrez la pile, changez la version au bout de sa ligne `image`
-(`ghcr.io/lunacreatoris/moonie-redirect:10.0.0`, par exemple), puis lancez **Update the stack** avec **Re-pull image**
+(`ghcr.io/lunacreatoris/moonie-redirect:10.1.0`, par exemple), puis lancez **Update the stack** avec **Re-pull image**
 allumé : le conteneur est recréé sur la nouvelle image. Une pile **Repository** prend le nouveau `compose.yml` avec
 **Pull and redeploy**.
 
@@ -92,7 +92,7 @@ Le chemin de la copie, ici `/srv/import/moonie.db`, est absolu. Avec just, c'est
 `docker volume ls` nomme, par exemple `moonie-redirect_data` pour une pile `moonie-redirect` :
 
 ```sh
-docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test ghcr.io/lunacreatoris/moonie-redirect:10.0.0 python app.py import-v7 /import/moonie.db
+docker run --rm -v moonie-redirect_data:/data -v /srv/import/moonie.db:/import/moonie.db:ro -e MOONIE_REDIRECT_PUBLIC_BASE_URL=https://redirect.example.test ghcr.io/lunacreatoris/moonie-redirect:10.1.0 python app.py import-v7 /import/moonie.db
 ```
 
 L'import ouvre le fichier en lecture seule, ajoute chaque ligne dont l'identifiant et le chemin sont libres, et affiche

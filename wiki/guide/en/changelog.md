@@ -11,15 +11,15 @@ Versions 3.0.0 to 7.0.1 were private releases of an earlier app with the same na
 were never public. Version 8.0.0 rewrote it as this standalone app: to bring the links of a 7.0.1 install over, see
 [Bring over the links of an earlier install](upgrading.md#import-v7).
 
-## Unreleased {#unreleased}
+## 10.1.0 - 2026-12-21 {#v10-1-0}
 
-### New {#unreleased-new}
+### New {#v10-1-0-new}
 
 - An optional update check: at the first sign-in, Redirect asks whether to check GitHub once a day for a newer
   version, sending only its version number. A newer version shows in the top bar with a link to its release page.
   The switch and **Check now** are under Settings > Security.
 
-### Fixed {#unreleased-fixed}
+### Fixed {#v10-1-0-fixed}
 
 - Security update of the HTTP library (urllib3 2.8.1): a malicious or compromised server that Redirect contacts can no
   longer exhaust its memory or block it with a crafted answer.

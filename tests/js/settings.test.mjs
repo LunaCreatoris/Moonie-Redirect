@@ -385,7 +385,7 @@ test('a refusal about one field goes under it, with the page own text when it ha
 
 test('an answer the page cannot draw is a failed load', () => {
   // The Security tab draws the update check's card too (D43): without its state the load failed
-  const updates = { asked: true, enabled: false, current: '10.0.0', available: null }
+  const updates = { asked: true, enabled: false, current: '10.1.0', available: null }
   assert.equal(readable('security', { password: { origin: 'file' }, sessions: { active: 1, hours: 12 }, updates }), true)
   assert.equal(readable('security', { password: { origin: 'file' }, sessions: { active: 1, hours: 12 } }), false)
   assert.equal(readable('security', null), false)
