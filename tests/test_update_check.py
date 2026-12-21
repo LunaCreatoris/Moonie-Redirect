@@ -8,10 +8,17 @@ import itertools
 import json
 import logging
 import socket
+import ssl
 import threading
 import time
+from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
+from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from test_app import AUTH, PASSWORD, csrf_of, env, login  # noqa: F401
 
 import app
@@ -510,6 +517,30 @@ def test_the_fetcher_gives_up_past_its_time(session, monkeypatch):
 # --- The real fetcher, against a real server that answers slowly -----------------------------------------------------
 
 
+def loopback_certificate(folder: Path) -> Path:
+    """A certificate for 127.0.0.1 that signs itself, and its key, in one PEM file."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    secret = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    path = folder / "loopback.pem"
+    path.write_bytes(certificate.public_bytes(pem) + secret)
+    return path
+
+
 class Trickler:
     """A real HTTP server on 127.0.0.1, in a thread, that answers one byte every `pause` seconds: from the first byte
     of its status line (`head=True`), or once the headers are sent whole."""
@@ -517,17 +548,19 @@ class Trickler:
     BODY = b'{"tag_name": "v99.0.0", "x": "aaaaaaaa"}'
     ANSWER = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(BODY), BODY)
 
-    def __init__(self, pause: float, head: bool) -> None:
-        self.pause, self.head = pause, head
+    def __init__(self, pause: float, head: bool, tls: ssl.SSLContext | None) -> None:
+        self.pause, self.head, self.tls = pause, head, tls
         self.stopped = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
-        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}/releases/latest"
+        self.url = f"{'https' if tls else 'http'}://127.0.0.1:{self.listener.getsockname()[1]}/releases/latest"
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
     def _serve(self) -> None:
         try:
             peer, _ = self.listener.accept()
+            if self.tls:
+                peer = self.tls.wrap_socket(peer, server_side=True)
         except OSError:
             return
         with peer:
@@ -556,20 +589,26 @@ class Trickler:
 
 
 @pytest.fixture
-def trickler(monkeypatch):
+def trickler(monkeypatch, tmp_path):
     """Lets requests reach the loopback servers made here, and still nothing else (see conftest.no_real_network)."""
     real_send = REAL_SEND
     made: list[Trickler] = []
 
     def loopback_only(self, request, *args, **kwargs):
-        if not request.url.startswith("http://127.0.0.1:"):
+        if not request.url.startswith(("http://127.0.0.1:", "https://127.0.0.1:")):
             raise AssertionError(f"a test tried a real {request.method} to {request.url}")
         return real_send(self, request, *args, **kwargs)
 
     monkeypatch.setattr(app.requests.adapters.HTTPAdapter, "send", loopback_only)
 
-    def make(pause: float, head: bool) -> Trickler:
-        made.append(Trickler(pause, head))
+    def make(pause: float, head: bool, tls: bool = False) -> Trickler:
+        context = None
+        if tls:
+            certificate = loopback_certificate(tmp_path)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(certificate)
+            monkeypatch.setattr(app.requests.adapters, "DEFAULT_CA_BUNDLE_PATH", str(certificate))
+        made.append(Trickler(pause, head, context))
         return made[-1]
 
     yield make
@@ -589,9 +628,10 @@ def test_the_fetcher_gives_up_at_its_deadline_on_a_slow_server(trickler, head):
     assert time.monotonic() - started < 1.0 + 0.5
 
 
+@pytest.mark.parametrize("tls", [False, True], ids=["http", "https"])
 @pytest.mark.parametrize("head", [True, False], ids=["slow-headers", "slow-body"])
-def test_an_abandoned_fetch_frees_its_slot_while_the_server_still_trickles(trickler, head):
-    server = trickler(pause=0.2, head=head)
+def test_an_abandoned_fetch_frees_its_slot_while_the_server_still_trickles(trickler, head, tls):
+    server = trickler(pause=0.2, head=head, tls=tls)
     with pytest.raises(app.UpdateFetchError):
         app.github_fetch(server.url, {}, 1.0, 1000)
     # Its connection is closed at the deadline: the worker ends now, not once the peer stops sending
@@ -612,8 +652,9 @@ def test_a_second_fetch_does_not_wait_for_an_abandoned_one():
         app.update_fetch_slot.release()
 
 
-def test_the_fetcher_reads_a_fast_server_whole(trickler):
-    server = trickler(pause=0.0, head=True)
+@pytest.mark.parametrize("tls", [False, True], ids=["http", "https"])
+def test_the_fetcher_reads_a_fast_server_whole(trickler, tls):
+    server = trickler(pause=0.0, head=True, tls=tls)
     status, answer = app.github_fetch(server.url, {}, 5.0, 1000)
     assert status == 200
     assert json.loads(answer)["tag_name"] == "v99.0.0"

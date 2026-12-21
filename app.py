@@ -4811,15 +4811,17 @@ class _FetchCutter:
 
     @staticmethod
     def _shut(sock: socket.socket) -> None:
-        # shutdown, not close: the worker still owns the descriptor and closes it itself
+        # shutdown, not close: the worker still owns the descriptor and closes it itself. The plain socket's shutdown,
+        # as a TLS socket's own also drops the TLS state the worker is reading with
         try:
-            sock.shutdown(socket.SHUT_RDWR)
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
         except OSError:
             pass
 
 
 class _CuttableAdapter(requests.adapters.HTTPAdapter):
-    """An HTTPAdapter whose pools hand every new socket to a _FetchCutter."""
+    """An HTTPAdapter whose pools hand every new socket to a _FetchCutter: as soon as it is open, so that a stalled
+    TLS handshake can be cut, then once connected, as TLS moves the connection to a new socket object."""
 
     def __init__(self, cutter: _FetchCutter) -> None:
         self._cutter = cutter
@@ -4834,8 +4836,13 @@ class _CuttableAdapter(requests.adapters.HTTPAdapter):
             cutter.adopt(sock)
             return sock
 
+        def connect(conn):
+            base.connect(conn)
+            cutter.adopt(conn.sock)
+
         if not getattr(base, "_cuttable", False):
-            pool.ConnectionCls = type(base.__name__, (base,), {"_new_conn": _new_conn, "_cuttable": True})
+            own = {"_new_conn": _new_conn, "connect": connect, "_cuttable": True}
+            pool.ConnectionCls = type(base.__name__, (base,), own)
         return pool
 
 

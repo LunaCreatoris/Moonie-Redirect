@@ -11,6 +11,13 @@ Versions 3.0.0 to 7.0.1 were private releases of an earlier app with the same na
 were never public. Version 8.0.0 rewrote it as this standalone app: to bring the links of a 7.0.1 install over, see
 [Bring over the links of an earlier install](upgrading.md#import-v7).
 
+## Unreleased {#unreleased}
+
+### Fixed {#unreleased-fixed}
+
+- An update check that GitHub answers too slowly now really ends at its time limit, and no longer makes the next checks
+  fail.
+
 ## 10.1.0 - 2026-12-21 {#v10-1-0}
 
 ### New {#v10-1-0-new}
