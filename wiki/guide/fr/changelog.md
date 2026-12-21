@@ -21,6 +21,11 @@ pour reprendre les liens d'une installation 7.0.1, voir
   version plus récente s'affiche dans la barre du haut, avec un lien vers sa page de publication. L'interrupteur et
   **Check now** sont dans Settings > Security.
 
+### Corrections {#unreleased-fixed}
+
+- Mise à jour de sécurité de la bibliothèque HTTP (urllib3 2.8.1) : un serveur malveillant ou compromis que Redirect
+  contacte ne peut plus épuiser sa mémoire ni le bloquer avec une réponse piégée.
+
 ## 10.0.0 - 2026-12-11 {#v10-0-0}
 
 ### Changements incompatibles {#v10-0-0-breaking}

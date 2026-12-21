@@ -19,6 +19,11 @@ were never public. Version 8.0.0 rewrote it as this standalone app: to bring the
   version, sending only its version number. A newer version shows in the top bar with a link to its release page.
   The switch and **Check now** are under Settings > Security.
 
+### Fixed {#unreleased-fixed}
+
+- Security update of the HTTP library (urllib3 2.8.1): a malicious or compromised server that Redirect contacts can no
+  longer exhaust its memory or block it with a crafted answer.
+
 ## 10.0.0 - 2026-12-11 {#v10-0-0}
 
 ### Breaking {#v10-0-0-breaking}
